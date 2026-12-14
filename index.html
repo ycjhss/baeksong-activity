@@ -1283,7 +1283,7 @@ function call(action, data) {
 function fail(e) { if (e && e.silent) return; toast((e && e.message) || String(e), 'err'); }
 
 function expire(msg) {
-  S.token = null; S.user = null; store('ak_token', null);
+  S.token = null; S.user = null; S.home=null; S.detail=null; S.overview=null; S.smart=null; S.bulk=null; S.upload=null; S.form={}; store('ak_token', null);
   S.view = 'login'; render();
   toast(msg || '로그인이 만료되었습니다.', 'err');
 }
@@ -1411,19 +1411,19 @@ function topbar() {
 function viewLogin() {
   var b = S.boot || {};
   var t = S.loginTab;
-  var body = t === 'student'
+  var body = b.version!=='2026.12.14-v2'||b.ready===false ? '<div class="note warn">서버 업데이트 또는 시트 점검이 필요합니다. 관리자에게 문의하세요.</div>' : t === 'student'
     ? '<form data-form="studentLogin" autocomplete="off" class="stack">'
-      + '<div><label class="f">이름</label><input class="inp" name="name" value="' + esc(fv('li_name')) + '" data-bind="li_name" autocomplete="off"></div>'
-      + '<div class="grid2"><div><label class="f">생년월일 6자리</label><input class="inp" name="birth" inputmode="numeric" maxlength="6" placeholder="예: 090315" value="' + esc(fv('li_birth')) + '" data-bind="li_birth"></div>'
-      + '<div><label class="f">휴대전화 뒷번호 4자리</label><input class="inp" name="phone" inputmode="numeric" maxlength="4" placeholder="예: 1234" value="' + esc(fv('li_phone')) + '" data-bind="li_phone"></div></div>'
-      + '<div><label class="f">비밀번호</label><input class="inp" name="password" type="password" autocomplete="current-password"><div class="hint">처음 접속하면 비워 두고 로그인하세요. 본인 확인 뒤 비밀번호(특수문자 포함 6자 이상)를 만듭니다.</div></div>'
+      + '<div><label class="f">학번</label><input class="inp" name="sid" inputmode="numeric" required placeholder="예: 10101 또는 1101" value="' + esc(fv('li_sid')) + '" data-bind="li_sid"></div>'
+      + '<div><label class="f">이름</label><input class="inp" name="name" required value="' + esc(fv('li_name')) + '" data-bind="li_name"></div>'
+      + '<div><label class="f">비밀번호</label><input class="inp" name="password" type="password" required autocomplete="current-password"><div class="hint">처음에는 발급받은 임시 비밀번호를 입력하세요. 변경 후 다시 로그인해야 합니다.</div></div>'
+      + '<details><summary class="small muted">공통 임시 비밀번호를 받은 학생만 추가 본인 확인</summary><div class="grid2"><div><label class="f">생년월일 6자리</label><input class="inp" name="birth" inputmode="numeric" maxlength="6"></div><div><label class="f">휴대전화 뒷번호</label><input class="inp" name="phone" inputmode="numeric" maxlength="4"></div></div></details>'
       + '<button class="btn primary" style="width:100%;justify-content:center" type="submit">로그인</button></form>'
     : '<form data-form="staffLogin" class="stack">'
       + '<div><label class="f">아이디</label><input class="inp" name="loginId" autocomplete="username" value="' + esc(fv('li_id')) + '" data-bind="li_id"></div>'
       + '<div><label class="f">비밀번호</label><input class="inp" name="password" type="password" autocomplete="current-password"></div>'
       + '<button class="btn primary" style="width:100%;justify-content:center" type="submit">로그인</button></form>';
   return '<div class="login"><div class="card"><div class="muted small">' + esc(b.schoolName || '') + (b.year ? ' · ' + esc(b.year) + '학년도' : '') + '</div><h1>' + esc(b.title || '학생 활동 확인 · 기재안 검토') + '</h1>'
-    + (b.ready === false ? '<div class="note warn" style="margin-top:12px">아직 초기 설정이 되지 않았습니다. 관리자는 스프레드시트 메뉴 [🎓 활동관리 → 초기 설정]을 먼저 실행하세요.</div>' : '')
+    + (b.ready === false ? '<div class="note warn" style="margin-top:12px">아직 초기 설정이 되지 않았습니다. 관리자는 스프레드시트 메뉴 [🎓 활동관리 → 업데이트용 시트 점검 (자료 유지)]을 실행하세요.</div>' : '')
     + '<div class="seg"><button data-act="loginTab" data-v="student" class="' + (t === 'student' ? 'on' : '') + '">학생</button><button data-act="loginTab" data-v="staff" class="' + (t === 'staff' ? 'on' : '') + '">선생님</button></div>'
     + body + '<div class="hint" style="margin-top:14px">🔒 로그인 정보는 학교 서버(구글 시트)에서만 확인하며, 5회 틀리면 10분간 잠깁니다.</div></div></div>' + (window.DEMO_LOGIN ? window.DEMO_LOGIN() : '');
 }
@@ -1437,11 +1437,11 @@ function viewSetup() {
 }
 
 function viewMustChange() {
-  return '<div class="login"><div class="card"><h1>비밀번호 변경</h1><p class="muted">임시 비밀번호로 로그인했습니다. 새 비밀번호로 바꿔야 계속 이용할 수 있어요.</p>'
+  return '<div class="login"><div class="card"><h1>비밀번호 변경</h1><p class="muted">임시 비밀번호로 로그인했습니다. 새 비밀번호로 바꾼 뒤 다시 로그인해야 자료를 볼 수 있어요.</p>'
     + '<form data-form="mustChange" class="stack"><div><label class="f">현재(임시) 비밀번호</label><input class="inp" type="password" name="current"></div>'
     + '<div><label class="f">새 비밀번호</label><input class="inp" type="password" name="pw1" autocomplete="new-password"><div class="hint">' + (S.user && S.user.role === 'student' ? '6자 이상, 특수문자(! @ # $ 등) 1개 이상 포함' : '8자 이상, 숫자와 문자를 함께') + '</div></div>'
     + '<div><label class="f">새 비밀번호 확인</label><input class="inp" type="password" name="pw2" autocomplete="new-password"></div>'
-    + '<button class="btn primary" style="width:100%;justify-content:center" type="submit">변경하기</button></form></div></div>';
+    + '<button class="btn primary" style="width:100%;justify-content:center" type="submit">변경하고 다시 로그인</button></form></div></div>';
 }
 
 /* ── 이벤트 위임 ── */
@@ -1502,7 +1502,7 @@ FORM.studentSetup = function (d) {
 FORM.mustChange = function (d) {
   if (d.pw1 !== d.pw2) return toast('새 비밀번호 확인이 일치하지 않습니다.', 'err');
   if (S.user && S.user.role === 'student') { var pe = pwRuleError(d.pw1); if (pe) return toast(pe, 'err'); }
-  call('changePassword', { current: d.current, next: d.pw1 }).then(function (r) { S.user = r.user; toast('비밀번호를 변경했습니다.', 'ok'); enterApp(); }).catch(fail);
+  call('changePassword', { current: d.current, next: d.pw1 }).then(function (r) { S.token=null; S.user=null; S.home=null; S.detail=null; S.overview=null; S.smart=null; S.bulk=null; S.upload=null; S.form={}; store('ak_token',null); S.view='login'; render(); toast('비밀번호를 변경했습니다. 새 비밀번호로 다시 로그인하세요.', 'ok'); }).catch(fail);
 };
 
 function afterLogin(r) {
@@ -1529,7 +1529,7 @@ ACT.logout = function () {
   var t = S.token;
   call('logout').catch(function () {}).then(function () {
     if (t) store('ak_token', null);
-    S.token = null; S.user = null; S.form = {}; S.home = null; S.overview = null; S.detail = null; S.upload = null; S.programs = null; S.pgGrade = null; S.pgArea = ''; S.cls = null;
+    S.token = null; S.user = null; S.form = {}; S.home = null; S.overview = null; S.detail = null; S.upload = null; S.programs = null; S.pgGrade = null; S.pgArea = ''; S.cls = null; S.smart=null; S.bulk=null;
     S.view = 'login'; render();
   });
 };
@@ -1543,7 +1543,7 @@ ACT.openChangePw = function () {
     onOk: function (f) {
       if (f.pw1 !== f.pw2) return '새 비밀번호 확인이 일치하지 않습니다.';
       if (S.user.role === 'student') { var pe = pwRuleError(f.pw1); if (pe) return pe; }
-      return call('changePassword', { current: f.current, next: f.pw1 }).then(function () { toast('비밀번호를 변경했습니다.', 'ok'); });
+      return call('changePassword', { current: f.current, next: f.pw1 }).then(function () { expire('비밀번호를 변경했습니다. 새 비밀번호로 다시 로그인하세요.'); });
     },
   });
 };
@@ -1554,6 +1554,7 @@ function start() {
   var saved = load('ak_token');
   call('boot').then(function (b) {
     S.boot = b;
+    if (!b || b.version!=='2026.12.14-v2' || !b.ready) { store('ak_token',null);S.view='login';render();return; }
     if (saved) { S.token = saved; enterApp(); }
     else { S.view = 'login'; render(); }
   }).catch(function (e) { S.boot = { ready: true }; S.view = 'login'; render(); fail(e); });
@@ -1581,10 +1582,11 @@ function viewStudent() {
   var notJoined = cat.filter(function (p) { return !p.joined && !(p.report && p.report.status === '대기'); }).length;
   var tabs = '<div class="tabs"><button class="tab ' + (S.stab === 'acts' ? 'on' : '') + '" data-act="stab" data-v="acts">내 활동 확인<span class="cnt">' + total + '</span></button>'
     + '<button class="tab ' + (S.stab === 'school' ? 'on' : '') + '" data-act="stab" data-v="school">학교 활동 목록<span class="cnt">' + cat.filter(function (p) { return p.joined; }).length + '/' + cat.length + '</span></button>'
+    + '<button class="tab ' + (S.stab === 'careerHope' ? 'on' : '') + '" data-act="stab" data-v="careerHope">진로희망</button>'
     + '<button class="tab ' + (S.stab === 'drafts' ? 'on' : '') + '" data-act="stab" data-v="drafts">생기부 기재안 확인' + (pendingDrafts ? '<span class="cnt alert">' + pendingDrafts + '</span>' : '') + '</button></div>';
   var head = '<div class="row" style="margin-bottom:12px"><div><div class="muted small">' + esc(st.grade) + '학년 ' + esc(st.cls) + '반 ' + esc(st.num) + '번</div><div style="font-size:20px;font-weight:700">' + esc(st.sid) + ' ' + esc(st.name) + '</div></div>'
     + '<button class="btn sm right" data-act="reloadHome">↻ 새로고침</button></div>';
-  var body = S.stab === 'drafts' ? studentDrafts(d) : S.stab === 'school' ? studentSchool(d) : studentActs(d, { total: total, ok: ok, issue: issue, sel: sel });
+  var body = S.stab === 'careerHope' ? studentCareerView(d) : S.stab === 'drafts' ? studentDrafts(d) : S.stab === 'school' ? studentSchool(d) : studentActs(d, { total: total, ok: ok, issue: issue, sel: sel });
   return '<div class="wrap">' + head + tabs + body + '</div>';
 }
 
@@ -1744,6 +1746,7 @@ function studentDrafts(d) {
     var x = d.drafts[a.key] || { versions: [], comments: [], status: '' };
     var vs = x.versions;
     var cur = vs[vs.length - 1];
+    if (a.readOnly || x.readOnly || a.key==='behavior') { html += '<div class="card draft"><h3>'+esc(a.label)+' · 열람 전용</h3>'+(cur?'<div class="draft-text">'+nl2br(cur.content)+'</div>':'<p class="muted">담임선생님이 공개하면 볼 수 있습니다.</p>')+'</div>'; return; }
     html += '<div class="card draft"><div class="hd">' + areaBadge(a.key) + '<h3>' + esc(a.label) + '</h3>' + statusBadge(cur ? x.status : '', true)
       + (cur ? '<span class="muted xs right">' + vs.length + '번째 공개본 · ' + esc(fmtDT(cur.createdAt)) + '</span>' : '') + '</div>';
     if (!cur) { html += '<div class="muted">담임선생님이 아직 기재안을 공개하지 않았어요. 공개되면 여기에서 확인할 수 있어요.</div></div>'; return; }
@@ -1792,7 +1795,7 @@ ACT.stuConfirm = function (el) {
 /* ===================== 교사 · 관리자 화면 ===================== */
 function isAdmin() { return S.user && S.user.role === 'admin'; }
 function staffTabs() {
-  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['reports', '참여 신고'], ['bulk', '기재안 일괄 입력'], ['accounts', '학생 계정'], ['programs', '프로그램']];
+  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['reports', '참여 신고'], ['careerHope','진로희망'], ['smart','엑셀 통합 업로드'], ['bulk', '기재안 일괄 입력'], ['accounts', '학생 계정'], ['programs', '프로그램']];
   if (isAdmin()) t.push(['staff', '교사 계정'], ['settings', '설정'], ['logs', '접속 기록']);
   return t;
 }
@@ -1808,6 +1811,8 @@ function viewStaff() {
   else if (S.tab === 'upload') body = viewUpload();
   else if (S.tab === 'reports') body = viewReports();
   else if (S.tab === 'bulk') body = viewBulk();
+  else if (S.tab === 'careerHope') body = careerTeacherView();
+  else if (S.tab === 'smart') body = smartView();
   else if (S.tab === 'accounts') body = viewAccounts();
   else if (S.tab === 'programs') body = viewPrograms();
   else if (S.tab === 'staff') body = viewStaffAccounts();
@@ -1818,7 +1823,7 @@ function viewStaff() {
 function showStaffAlerts(force) {
   return call('staffAlerts').then(function (r) {
     var c = r.counts;
-    var total = c.reports + c.issues + c.comments;
+    var total = c.reports + c.issues + c.comments + (c.careers||0);
     if (!force && !total && !c.noActivity) return;
     var line = function (n, label, act) { return n ? '<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><b style="min-width:180px">' + label + '</b><span class="badge ' + (act === 'none' ? 'bad' : 'warn') + '">' + n + (act === 'none' ? '명' : '건') + '</span><button class="btn sm right" data-alert="' + act + '">보기</button></div>' : ''; };
     var names = function (list, f) { return list.length ? '<div class="xs muted" style="margin:2px 0 6px">' + list.slice(0, 8).map(f).map(esc).join(' · ') + (list.length > 8 ? ' 외 ' + (list.length - 8) + '명' : '') + '</div>' : ''; };
@@ -1828,6 +1833,7 @@ function showStaffAlerts(force) {
       + line(c.reports, '📝 참여했다는 신고', 'reports') + names(r.reports, function (x) { return x.sid + ' ' + x.name + '(' + x.programName + ')'; })
       + line(c.issues, '✎ 활동 내용 수정 요청', 'req') + names(r.issues, function (x) { return x.sid + ' ' + x.name + '(' + x.programName + ')'; })
       + line(c.comments, '💬 기재안 수정 요청', 'req') + names(r.comments, function (x) { return x.sid + ' ' + x.name + '(' + x.area + ')'; })
+      + line(c.careers||0,'진로희망 수정 요청','careerHope') + names(r.careers||[],function(x){return x.sid+' '+x.name;})
       + line(c.noActivity, '⚠ 활동이 하나도 없는 학생', 'none') + names(r.noActivity, function (x) { return x.sid + ' ' + x.name; })
       + (!r.scope && r.classes.length ? '<div class="small" style="margin-top:10px"><b>학급별</b><br>' + r.classes.map(function (k) { return esc(k.grade + '-' + k.cls) + ': 신고 ' + k.reports + ' · 내용 ' + k.issues + ' · 기재안 ' + k.comments + ' · 활동 없음 ' + k.noActivity; }).join('<br>') + '</div>' : '');
     openModal({
@@ -1836,7 +1842,8 @@ function showStaffAlerts(force) {
         var b = e.target.closest('[data-alert]'); if (!b) return;
         var k = b.dataset.alert;
         $('[data-mclose]', w).click();
-        if (k === 'reports') { S.reportFilter = '대기'; S.tab = 'reports'; render(); loadReports(); }
+        if(k==='careerHope'){S.tab='careerHope';render();loadOverview();}
+        else if (k === 'reports') { S.reportFilter = '대기'; S.tab = 'reports'; render(); loadReports(); }
         else { S.ovFilter = k; S.tab = 'overview'; render(); loadOverview(); }
       },
     });
@@ -1851,7 +1858,8 @@ ACT.stafftab = function (el) {
   if (t === 'upload' && !S.upload) initUpload();
   if (t === 'reports') loadReports();
   if (t === 'bulk') { if (!S.overview) loadOverview(); }
-  if (t === 'accounts') loadOverview();
+  if (t === 'accounts' || t==='careerHope') loadOverview();
+  if (t==='smart') smartInit();
   if (t === 'programs') loadPrograms();
   if (t === 'staff') loadStaff();
   if (t === 'settings') loadSettings();
@@ -1882,9 +1890,10 @@ function viewOverview() {
   var acts = activityAreas().filter(function (a) { return a.draft || st.some(function (x) { return x.counts[a.key]; }); }), drs = draftAreas();
   var html = '<div class="row" style="margin-bottom:12px">' + classPicker('pickClass') + '<span class="muted small">' + st.length + '명</span>'
     + '<button class="btn sm right" data-act="showAlerts">🔔 확인할 일</button><button class="btn sm" data-act="reloadOverview">↻ 새로고침</button><button class="btn sm" data-act="exportClass">⬇ 엑셀로 내보내기</button></div>';
+  html += '<div class="row card" style="margin-bottom:12px"><b>행특 학생 공개</b><button class="btn sm" data-act="classShow" data-show="1">학급 모두 공개</button><button class="btn sm" data-act="classShow" data-show="0">학급 모두 비공개</button></div>';
   if (!st.length) return html + '<div class="card empty">이 학급에 등록된 학생이 없습니다. [학생 계정] 탭에서 명렬표를 올려 주세요.</div>';
   var sumChecked = st.reduce(function (s, x) { return s + x.checked; }, 0), sumTotal = st.reduce(function (s, x) { return s + x.total; }, 0);
-  var loggedIn = st.filter(function (x) { return x.hasPw; }).length;
+  var loggedIn = st.filter(function (x) { return x.hasPw && !x.mustChange; }).length;
   var finals = 0, draftCnt = 0;
   st.forEach(function (x) { drs.forEach(function (a) { var d = x.drafts[a.key]; if (d && d.latest) draftCnt++; if (d && d.status === '최종확정') finals++; }); });
   html += '<div class="sumbar" style="margin-bottom:14px"><div class="sum"><div class="k">비밀번호 설정 학생</div><div class="v">' + loggedIn + ' <span class="small muted">/ ' + st.length + '</span></div></div>'
@@ -1892,14 +1901,16 @@ function viewOverview() {
     + '<div class="sum"><div class="k">기재안 작성</div><div class="v">' + draftCnt + ' <span class="small muted">/ ' + (st.length * drs.length) + '</span></div></div>'
     + '<div class="sum"><div class="k">최종 확정</div><div class="v" style="color:var(--ok)">' + finals + '</div></div></div>';
   var nNone = st.filter(function (x) { return !x.total; }).length;
-  var reqOf = function (x) { return x.issues + x.pendingReports + x.openComments; };
+  var reqOf = function (x) { return x.issues + x.pendingReports + x.openComments + ((x.career||{}).check==='req'?1:0); };
   var nReq = st.filter(function (x) { return reqOf(x) > 0; }).length;
   var sReports = st.reduce(function (a2, x) { return a2 + x.pendingReports; }, 0), sIssues = st.reduce(function (a2, x) { return a2 + x.issues; }, 0), sCom = st.reduce(function (a2, x) { return a2 + x.openComments; }, 0);
-  if (sReports || sIssues || sCom || nNone) {
+  var sCareer=st.filter(function(x){return (x.career||{}).check==='req';}).length;
+  if (sReports || sIssues || sCom || sCareer || nNone) {
     html += '<div class="note warn" style="margin-bottom:12px"><div class="row"><b>🔔 확인할 일</b>'
       + (sReports ? '<button class="chip" data-act="ovFilter" data-v="req">참여 신고 ' + sReports + '건</button>' : '')
       + (sIssues ? '<button class="chip" data-act="ovFilter" data-v="req">활동 내용 수정 요청 ' + sIssues + '건</button>' : '')
       + (sCom ? '<button class="chip" data-act="ovFilter" data-v="req">기재안 수정 요청 ' + sCom + '건</button>' : '')
+      + (sCareer ? '<button class="chip" data-act="stafftab" data-v="careerHope">진로희망 수정 요청 '+sCareer+'건</button>' : '')
       + (nNone ? '<button class="chip" data-act="ovFilter" data-v="none">활동 없는 학생 ' + nNone + '명</button>' : '') + '</div></div>';
   }
   var ovf = S.ovFilter || 'all';
@@ -1911,13 +1922,14 @@ function viewOverview() {
   if (!st.length) return html + '<div class="card empty">' + (ovf === 'none' ? '활동이 하나도 없는 학생은 없습니다. 👍' : '처리할 학생 요청이 없습니다. 👍') + '</div>';
   if (ovf === 'none') html += '<div class="hint" style="margin-bottom:8px">이 학생들은 로그인하면 [학교 활동 목록]이 먼저 보이고, 참여한 활동이 있으면 [참여했어요]로 알릴 수 있습니다.</div>';
   html += '<div class="tbl-wrap"><table class="t"><thead><tr><th>학번</th><th>이름</th>' + acts.map(function (a) { return '<th class="c">' + esc(a.label.replace(/활동$/, '')) + '</th>'; }).join('')
-    + '<th class="c">학생 확인</th><th class="c">참여 신고</th>' + drs.map(function (a) { return '<th class="c">' + esc(a.label.replace('행동특성 및 종합의견', '행특').replace(/활동$/, '')) + '<br><span class="xs muted">기재안</span></th>'; }).join('') + '<th class="c">요청</th></tr></thead><tbody>';
+    + '<th class="c">학생 확인</th><th class="c">참여 신고</th><th>진로희망</th>' + drs.map(function (a) { return '<th class="c">' + esc(a.label.replace('행동특성 및 종합의견', '행특').replace(/활동$/, '')) + '<br><span class="xs muted">기재안</span></th>'; }).join('') + '<th class="c">요청</th></tr></thead><tbody>';
   st.forEach(function (x) {
     html += '<tr class="click" data-act="openStudent" data-sid="' + esc(x.sid) + '"><td>' + esc(x.sid) + '</td><td class="nowrap"><b>' + esc(x.name) + '</b>' + (!x.total ? ' <span class="badge bad">활동 없음</span>' : '') + (reqOf(x) ? ' <span class="badge warn" title="참여 신고·내용 수정 요청·기재안 의견">요청 ' + reqOf(x) + '</span>' : '') + (x.hasPw ? '' : ' <span class="xs muted" title="아직 로그인하지 않음">미접속</span>') + '</td>'
       + acts.map(function (a) { var c = x.counts[a.key] || 0, s = x.selected[a.key] || 0; return '<td class="c">' + (c ? c + (s ? ' <span class="xs" style="color:#8a6100">★' + s + '</span>' : '') : '<span class="st-mute">-</span>') + '</td>'; }).join('')
       + '<td class="c">' + (x.total ? x.checked + '/' + x.total : '-') + (x.issues ? ' <span class="badge warn">✎' + x.issues + '</span>' : '') + '</td>'
       + '<td class="c">' + (x.pendingReports ? '<span class="badge bad">' + x.pendingReports + '</span>' : '-') + '</td>'
-      + drs.map(function (a) { var d = x.drafts[a.key]; return '<td class="c"><span class="dot ' + (d ? esc(d.status) : '') + '" title="' + esc(d ? d.status + ' v' + d.latest : '미작성') + '"></span></td>'; }).join('')
+      + '<td>'+esc((x.career||{}).content||'미입력')+((x.career||{}).check==='req'?' <span class="badge warn">수정 요청</span>':(x.career||{}).check==='ok'?' <span class="badge ok">확인</span>':'')+'</td>'
+      + drs.map(function (a) { var d = x.drafts[a.key]; return '<td class="c"><span class="dot ' + (d ? esc(d.status) : '') + '" title="' + esc(d ? d.status + ' v' + d.latest + (a.readOnly?(d.show?' · 공개':' · 비공개'):'') : '미작성') + '"></span></td>'; }).join('')
       + '<td class="c">' + (x.openComments ? '<span class="badge warn">' + x.openComments + '</span>' : '-') + '</td></tr>';
   });
   html += '</tbody></table></div><div class="legend" style="margin-top:8px">기재안: <span><span class="dot"></span> 미작성</span><span><span class="dot 작성중"></span> 작성중</span><span><span class="dot 검토요청"></span> 검토요청</span><span><span class="dot 수정요청"></span> 수정요청</span><span><span class="dot 학생확인"></span> 학생확인</span><span><span class="dot 최종확정"></span> 최종확정</span><span>★ 학생 기재 희망 수</span></div>';
@@ -1998,6 +2010,7 @@ function draftEditor(st, a, x) {
   var last = vs[vs.length - 1];
   var key = 'draft_' + st.sid + '_' + a.key;
   var text = fv(key, last ? last.content : '');
+  if(a.readOnly || a.key==='behavior') return '<div class="card stack"><h3>'+esc(a.label)+' · 열람 전용</h3><div class="note">'+(x.show?'현재 학생에게 공개 중':'현재 비공개')+'</div><textarea class="inp" style="min-height:220px" data-bind="'+esc(key)+'" data-meter="mt_'+esc(a.key)+'" data-limit="'+(a.limit||0)+'">'+esc(text)+'</textarea><div id="mt_'+esc(a.key)+'">'+meter(text,a.limit)+'</div><div class="row"><button class="btn primary" data-act="saveDraft" data-area="'+esc(a.key)+'">저장</button><button class="btn" data-act="draftShow" data-area="'+esc(a.key)+'" data-show="'+(x.show?'0':'1')+'">'+(x.show?'공개 중지':'학생에게 공개')+'</button>'+(x.status==='최종확정'?'<button class="btn" data-act="unfinalize" data-area="'+esc(a.key)+'">확정 해제</button>':'')+'</div></div>';
   var isFinal = x.status === '최종확정';
   var unpub = last && !last.pub;
   var openReq = (x.comments || []).filter(function (c) { return c.type === 'student' && !c.resolved; }).length;
@@ -2199,8 +2212,8 @@ ACT.exportClass = function () {
     var a1 = [['학번', '번호', '이름', '영역', '프로그램', '일자', '담당', '공통 내용', '개별 활동 내용', '학생 확인', '기재 희망', '학생 메모']];
     d.activities.forEach(function (x) { a1.push([x.sid, x.num, x.name, x.area, x.programName, x.date, x.teacher, x.common, x.content, x.check, x.select, x.note]); });
     var das = d.areas.filter(function (a) { return a.draft; });
-    var a2 = [['학번', '번호', '이름'].concat(das.reduce(function (s, a) { return s.concat([a.label, a.label + ' 상태', a.label + ' 글자수']); }, []))];
-    d.drafts.forEach(function (x) { a2.push([x.sid, x.num, x.name].concat(das.reduce(function (s, a) { return s.concat([x[a.key] || '', x[a.key + '_status'] || '', AK.charCount(x[a.key] || '')]); }, []))); });
+    var a2 = [['학번', '번호', '이름','진로희망','진로희망 확인'].concat(das.reduce(function (s, a) { return s.concat([a.label, a.label + ' 상태', a.label + ' 글자수']); }, []))];
+    d.drafts.forEach(function (x) { a2.push([x.sid, x.num, x.name,x.career||'',x.careerCheck||''].concat(das.reduce(function (s, a) { return s.concat([x[a.key] || '', x[a.key + '_status'] || '', AK.charCount(x[a.key] || '')]); }, []))); });
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a1), '학생별 활동');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a2), '기재안');
@@ -2279,7 +2292,8 @@ function viewAccounts() {
   if (!o) return '<div class="empty">불러오는 중…</div>';
   var html = '<div class="row" style="margin-bottom:12px">' + classPicker('pickClass') + '<button class="btn sm right" data-act="rosterTemplate">⬇ 명렬표 양식</button><button class="btn sm primary" data-act="openRoster">⬆ 명렬표 올리기</button><button class="btn sm" data-act="addStudent">+ 학생 추가</button></div>'
     + '<label class="drop" id="acctDrop" style="padding:14px;margin-bottom:12px"><input type="file" accept=".xlsx,.xls,.csv" data-change="acctPick" style="display:none"><b>📥 명렬표 엑셀 파일을 여기에 끌어다 놓으세요</b> <span class="muted small">— 바로 올리기 창이 열려요 (눌러서 선택도 가능)</span></label>'
-    + '<div class="note" style="margin-bottom:12px">학생은 <b>이름 + 생년월일 6자리 + 휴대전화 뒷번호 4자리 + 비밀번호</b>로 로그인합니다(구글 계정 필요 없음). 처음에는 비밀번호 없이 본인 확인 후 특수문자를 넣은 6자 이상 비밀번호를 직접 만듭니다.</div>';
+    + '<div class="note" style="margin-bottom:12px">학생은 <b>학번 + 이름 + 비밀번호</b>로 로그인합니다. 최초 임시 비밀번호는 관리자가 발급하며, 변경 후 재로그인해야 합니다. 공통 임시 비밀번호는 추가 본인 확인이 필요합니다.</div>';
+  if (isAdmin()) html += '<div class="card row" style="margin-bottom:12px"><b>선택 학급 임시 비밀번호 발급</b><button class="btn primary sm" data-act="issuePasswords">일괄 발급</button><span class="small muted">기존 비밀번호는 기본적으로 유지됩니다.</span></div>';
   if (!o.students.length) return html + '<div class="card empty">등록된 학생이 없습니다. 명렬표(엑셀)를 올려 주세요.</div>';
   html += '<div class="tbl-wrap"><table class="t"><thead><tr><th>번호</th><th>학번</th><th>이름</th><th>생년월일</th><th>휴대전화 뒷번호</th><th>비밀번호</th><th>최근 로그인</th><th></th></tr></thead><tbody>';
   o.students.forEach(function (x) {
@@ -2347,7 +2361,7 @@ ACT.openRoster = function (el, ev, initialFile) {
     if (!isAdmin()) res.rows.forEach(function (x) { x.grade = x.grade || o.grade; x.cls = x.cls || o.cls; });
     parsed = res.rows;
     var bad = res.rows.filter(function (x) { return x.birth.length !== 6 || x.phone.length !== 4; }).length;
-    box.innerHTML = '<div class="row" style="margin-bottom:6px"><b>' + res.rows.length + '명</b>' + (res.sheets && res.sheets.length > 1 ? '<span class="badge pri">탭 ' + res.sheets.length + '개 합침: ' + esc(res.sheets.join(', ')) + '</span>' : '') + '<span class="muted small">인식한 열: ' + esc(res.found.map(function (k) { return { sid: '학번', grade: '학년', cls: '반', num: '번호', name: '이름', birth: '생년월일', phone: '휴대전화' }[k] || k; }).join(', ')) + '</span>' + (bad ? '<span class="badge warn">생년월일/휴대전화 확인 필요 ' + bad + '명</span>' : '<span class="badge ok">형식 확인 완료</span>') + '</div>'
+    box.innerHTML = '<div class="row" style="margin-bottom:6px"><b>' + res.rows.length + '명</b>' + (res.sheets && res.sheets.length > 1 ? '<span class="badge pri">탭 ' + res.sheets.length + '개 합침: ' + esc(res.sheets.join(', ')) + '</span>' : '') + '<span class="muted small">인식한 열: ' + esc(res.found.map(function (k) { return { sid: '학번', grade: '학년', cls: '반', num: '번호', name: '이름', birth: '생년월일', phone: '휴대전화' }[k] || k; }).join(', ')) + '</span>' + (bad ? '<span class="badge warn">공통 임시 비밀번호용 추가 정보 미입력 ' + bad + '명</span>' : '<span class="badge ok">형식 확인 완료</span>') + '</div>'
       + '<div class="tbl-wrap" style="max-height:300px"><table class="t"><thead><tr><th>학번</th><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>생년월일 6자리</th><th>휴대전화 뒷번호</th></tr></thead><tbody>'
       + res.rows.slice(0, 300).map(function (x) { var b = x.birth.length !== 6, p = x.phone.length !== 4; return '<tr><td>' + esc(x.sid || '(자동)') + '</td><td>' + esc(x.grade) + '</td><td>' + esc(x.cls) + '</td><td>' + esc(x.num) + '</td><td>' + esc(x.name) + '</td><td' + (b ? ' class="st-bad"' : '') + '>' + esc(x.birth || '없음') + '</td><td' + (p ? ' class="st-bad"' : '') + '>' + esc(x.phone || '없음') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   };
@@ -2682,9 +2696,9 @@ ACT.bulkFile = function (el) {
       rows[i].forEach(function (c, j) {
         var t = String(c).replace(/\s/g, '');
         if (/학번/.test(t)) m.sid = j; else if (/^(이름|성명)$/.test(t)) m.name = j;
-        else draftAreas().forEach(function (a) {
+        else if (!/진로희망|희망진로|희망직업|희망학과|희망분야/.test(t)) draftAreas().forEach(function (a) {
           var lab = a.label.replace(/\s/g, '');
-          if (t === lab || (a.key === 'auto' && /^자율/.test(t)) || (a.key === 'club' && /^동아리/.test(t)) || (a.key === 'career' && /^진로/.test(t)) || (a.key === 'behavior' && /(행동|행특|종합의견)/.test(t))) m['a_' + a.key] = j;
+          if (t === lab || (a.key === 'auto' && /^자율/.test(t)) || (a.key === 'club' && /^동아리/.test(t)) || (a.key === 'career' && /^진로활동(특기사항)?$/.test(t)) || (a.key === 'behavior' && /(행동|행특|종합의견)/.test(t))) m['a_' + a.key] = j;
         });
       });
       if ((m.sid != null || m.name != null) && Object.keys(m).some(function (k) { return k.indexOf('a_') === 0; })) { hi = i; map = m; }
@@ -2794,14 +2808,14 @@ function readWorkbook(buf, ext, opts) {
 }
 
 function sheetHidden(wb, i) { var w = wb.Workbook && wb.Workbook.Sheets && wb.Workbook.Sheets[i]; return !!(w && w.Hidden); }
-function fileToTables(file) {
+function fileToTables(file, preserveBlank) {
   var ext = (file.name.split('.').pop() || '').toLowerCase();
   return Promise.all([loadLib('xlsx'), readBuf(file)]).then(function (r) {
     return readWorkbook(r[1], ext, ext === 'csv' || ext === 'txt' || ext === 'tsv' ? { raw: true } : { cellDates: true });
   }).then(function (wb) {
     return wb.SheetNames.map(function (n, i) {
       var ws = wb.Sheets[n];
-      var t = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: false }).map(function (row) {
+      var t = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: !!preserveBlank }).map(function (row) {
         return row.map(function (c) {
           if (c instanceof Date) return c.getFullYear() + ('0' + (c.getMonth() + 1)).slice(-2) + ('0' + c.getDate()).slice(-2);
           if (typeof c === 'number') return String(c);
@@ -3227,6 +3241,39 @@ function afterRender() {
     dz.addEventListener('drop', function (e) { handleFiles(e.dataTransfer.files); });
   }
 }
+
+
+// 2026-12 통합 업데이트
+ACT.issuePasswords=function(){
+  openModal({title:'선택 학급 임시 비밀번호 일괄 발급',body:'<div class="stack"><p>학생별로 서로 다른 임시 비밀번호를 생성합니다. 공통 비밀번호가 꼭 필요하면 아래에 입력하세요(학생 최초 접속 시 추가 본인 확인 필요).</p><label class="f">공통 임시 비밀번호 (선택)</label><input class="inp" name="shared" type="password" autocomplete="new-password" placeholder="비우면 학생별 자동 발급"><label class="row"><input type="checkbox" name="reset"> 이미 비밀번호를 설정한 학생도 초기화</label><div class="note warn">발급 결과는 한 번만 표시됩니다. 학생 본인에게 개별 전달하고 파일은 안전하게 보관·삭제하세요.</div></div>',buttons:[{label:'취소',value:null},{label:'발급',value:true,primary:true}]}).then(function(r){if(!r||!r.value)return;confirmBox('선택 학급 임시 비밀번호를 발급할까요?'+(r.form.reset?' 기존 비밀번호도 초기화됩니다.':''),'발급',true).then(function(ok){if(!ok)return;call('issueStudentPasswords',Object.assign(clsParam(),{shared:r.form.shared,reset:r.form.reset})).then(function(rows){var txt=rows.map(function(x){return x.sid+'\t'+x.name+'\t'+x.password;}).join('\n');openModal({title:'발급 결과 — '+rows.length+'명',wide:true,body:'<p class="note warn">이 화면에서만 확인할 수 있습니다. 학생에게 개별 전달하세요.</p><textarea class="inp" readonly style="min-height:240px">'+esc('학번\t이름\t임시 비밀번호\n'+txt)+'</textarea><p class="small muted">복사하여 접근이 제한된 곳에 저장하세요.</p>',buttons:[{label:'닫기',value:null}]});loadOverview();}).catch(fail);});});
+};
+ACT.resetPw=function(el){var sid=el.dataset.sid;confirmBox('학생의 기존 비밀번호를 무효화하고 새 임시 비밀번호를 발급할까요?','발급',true).then(function(ok){if(ok)call('resetStudentPassword',{sid:sid,mode:'temp'}).then(function(r){infoBox('임시 비밀번호','<div class="temp-pw">'+esc(r.temp)+'</div><p>학번·이름·임시 비밀번호로 접속한 뒤 변경하고 다시 로그인해야 합니다. 학생 본인에게만 전달하세요.</p>');if(S.tab==='detail')reloadDetail();else loadOverview();}).catch(fail);});};
+function studentCareerView(d){var x=d.career||{};return '<div class="card stack"><h2>진로희망</h2><div class="draft-text">'+esc(x.content||'아직 입력되지 않았습니다.')+'</div>'+(x.reply?'<div class="note">선생님 답변: '+esc(x.reply)+'</div>':'')+(x.check==='req'?'<div class="note warn">수정 요청 대기: '+esc(x.request)+'</div>':'')+(x.check==='ok'?'<div class="small">확인 완료</div>':'')+'<textarea class="inp" data-bind="careerRequest" placeholder="희망 분야 또는 수정할 내용을 입력하세요.">'+esc(fv('careerRequest'))+'</textarea><div class="row"><button class="btn" data-act="careerRequest">수정 요청</button>'+(x.content?'<button class="btn ok" data-act="careerOK">맞아요</button>':'')+'</div></div>';}
+ACT.careerRequest=function(){call('studentCareer',{mode:'req',request:fv('careerRequest')}).then(function(){S.form.careerRequest='';loadStudentHome();}).catch(fail);};
+ACT.careerOK=function(){call('studentCareer',{mode:'ok',content:(S.home.career||{}).content}).then(loadStudentHome).catch(fail);};
+function careerTeacherView(){var o=S.overview;if(!o)return '<div class="empty">불러오는 중…</div>';return '<div class="card stack"><div class="row"><h2>진로희망</h2>'+classPicker('pickClass')+'<button class="btn sm right" data-act="goSmart">엑셀로 일괄 입력</button></div><p class="muted">학생의 요청을 반영하거나 답변을 작성한 뒤 저장하세요.</p><div class="tbl-wrap"><table class="t"><thead><tr><th>학생</th><th>진로희망</th><th>학생 확인·요청</th><th>교사 답변</th><th>저장</th></tr></thead><tbody>'+o.students.map(function(st){var c=st.career||{},k='career_'+st.sid;return '<tr><td>'+esc(st.sid+' '+st.name)+'</td><td><input class="inp" data-bind="'+k+'" value="'+esc(fv(k,c.content||''))+'"></td><td>'+esc(c.check==='req'?'수정 요청: '+c.request:c.check==='ok'?'확인 완료':'미확인')+'</td><td><input class="inp" data-bind="'+k+'_reply" value="'+esc(fv(k+'_reply',c.reply||''))+'"></td><td><button class="btn sm" data-act="saveCareer" data-sid="'+st.sid+'">'+(c.check==='req'?'저장·처리':'저장')+'</button></td></tr>';}).join('')+'</tbody></table></div></div>';}
+ACT.saveCareer=function(el){var sid=el.dataset.sid,st=S.overview.students.find(function(x){return x.sid===sid;}),c=st.career||{},k='career_'+sid;call('saveCareer',{sid:sid,content:fv(k,c.content||''),reply:fv(k+'_reply',c.reply||''),resolve:c.check==='req'}).then(function(){delete S.form[k];delete S.form[k+'_reply'];loadOverview();toast('저장했습니다.','ok');}).catch(fail);};
+ACT.draftShow=function(el){var show=el.dataset.show==='1';confirmBox(show?'최신 행특 내용이 학생에게 공개됩니다. 이후 저장한 내용도 공개됩니다.':'학생 열람을 중지할까요?',show?'공개':'비공개').then(function(ok){if(ok)call('setDraftShow',{sid:S.detail.student.sid,area:el.dataset.area,show:show}).then(reloadDetail).catch(fail);});};
+ACT.classShow=function(el){var show=el.dataset.show==='1';confirmBox(show?'선택 학급 전체의 행특을 공개할까요? 이후 저장되는 내용도 공개됩니다.':'선택 학급 전체의 행특을 비공개로 전환할까요?',show?'공개':'비공개',show).then(function(ok){if(ok)call('setDraftShow',Object.assign(clsParam(),{area:'behavior',show:show})).then(function(){toast('공개 설정 변경 완료','ok');loadOverview();}).catch(fail);});};
+// 통합 엑셀: 모든 시트에서 열 제목과 실제 셀을 확인하고 명확한 제목만 제안.
+function smartInit(){if(S.smart)return;call('rosterForMatch').then(function(r){S.smart={roster:r.students.filter(function(st){return S.user.role==='admin'||(st.grade===S.user.grade&&st.cls===S.user.cls);}),programs:r.programs||[],sheets:[],busy:false};render();}).catch(fail);}
+ACT.goSmart=function(){S.tab='smart';render();smartInit();};
+function smartNorm(s){return String(s||'').replace(/[\s·ㆍ()\[\]\/._-]/g,'').toLowerCase();}
+function smartGuess(label,programs){var t=smartNorm(label);if(/^(학번이름|학번성명|이름학번|성명학번)$/.test(t))return 'identity';if(/^(학번|학생번호)$/.test(t))return 'sid';if(/^(이름|성명|학생명|학생성명|학생이름)$/.test(t))return 'name';if(/^(학년|반|학급|번호|연번|순번|출석번호|생년월일.*|전화.*|휴대전화.*|연락처.*|학교명|학교|소속|글자수.*|바이트.*|byte.*|비밀번호.*|.*상태|.*확인|.*글자수)$/.test(t))return 'skip';if(/^(진로희망|희망진로|희망직업|희망분야|희망학과|진로희망사항)$/.test(t))return 'careerHope';var defs=draftAreas().filter(function(a){return smartNorm(a.label)===t;});if(defs.length===1)return 'draft:'+defs[0].key;if(/^(자율활동|자율자치활동|자율활동특기사항|자율자치활동특기사항)$/.test(t))return 'draft:auto';if(/^(동아리활동특기사항|동아리특기사항)$/.test(t))return 'draft:club';if(/^(진로활동특기사항)$/.test(t))return 'draft:career';if(/^(행특|행동특성|행동특성및종합의견|종합의견)$/.test(t))return 'draft:behavior';var ps=programs.filter(function(p){return smartNorm(p.name)===t;});return ps.length===1?'program:'+ps[0].programId:'';}
+function smartHeader(sh,i){sh.header=i;sh.rows=[];var head=sh.table[i]||[],width=Math.max.apply(null,sh.table.slice(i).reduce(function(a,r){return [Math.max(a[0],r.length)];},[head.length]));sh.maps=Array.from({length:width},function(_,j){var label=head[j]||('제목 없는 '+(j+1)+'열');return {label:label,dest:smartGuess(head[j],S.smart.programs)};});sh.confirmed=false;}
+ACT.smartFile=function(el){var files=Array.from(el.files||[]);if(!files.length||!S.smart||S.smart.busy)return;var state=S.smart;state.busy=true;render();Promise.all(files.map(function(f){return fileToTables(f,true).then(function(t){return t.map(function(table){return {table:table,label:f.name+' / '+table.sheetName,enabled:!table.hidden};});});})).then(function(items){if(S.smart!==state)return;state.sheets=items.reduce(function(a,b){return a.concat(b);},[]);state.sheets.forEach(function(sh){var hi=sh.table.findIndex(function(row,i){if(i>29)return false;var roles=row.map(function(c){return smartGuess(c,state.programs);});return roles.indexOf('identity')>=0||(roles.indexOf('sid')>=0&&roles.indexOf('name')>=0);});smartHeader(sh,hi<0?0:hi);});state.busy=false;render();}).catch(function(e){state.busy=false;render();fail(e);});};
+function smartOpts(value,cellOnly){var a=[['','— 교사가 위치 선택 —'],['skip','제외 (저장하지 않음)'],['sid','학생 식별: 학번'],['name','학생 식별: 이름'],['identity','학생 식별: 학번과 이름 한 칸'],['careerHope','진로희망']].concat(draftAreas().map(function(a){return ['draft:'+a.key,'기재안: '+a.label];})).concat(S.smart.programs.map(function(p){return ['program:'+p.programId,'활동: '+p.name+(p.grades?' ('+p.grades+'학년)':'')];}));if(cellOnly)a=a.filter(function(x){return x[0]&&x[0]!=='sid'&&x[0]!=='name'&&x[0]!=='identity';});return a.map(function(x){return '<option value="'+esc(x[0])+'"'+(x[0]===value?' selected':'')+'>'+esc(x[1])+'</option>';}).join('');}
+function smartBuild(sh){var sidCols=[],nameCols=[],both=[];sh.maps.forEach(function(m,i){if(m.dest==='sid')sidCols.push(i);if(m.dest==='name')nameCols.push(i);if(m.dest==='identity')both.push(i);});if(sidCols.length>1||nameCols.length>1||both.length>1||(both.length&&(sidCols.length||nameCols.length))||(!both.length&&!sidCols.length&&!nameCols.length))throw Error('학번·이름 식별 열을 확인하세요. 한 항목만 있는 경우 학생을 직접 선택합니다.');if(sh.maps.some(function(m){return !m.dest;}))throw Error('미분류 열의 저장 위치 또는 제외를 선택하세요.');var roster=S.smart.roster;var schoolCol=sh.maps.findIndex(function(m){return /^(학교|학교명|소속학교|소속)$/.test(smartNorm(m.label));});sh.rows=sh.table.slice(sh.header+1).map(function(r,i){var rawSid=String(r[sidCols[0]]||'').trim(),name=String(r[nameCols[0]]||'').trim();if(both.length){var raw=String(r[both[0]]||'').trim(),mt=raw.match(/(?:^|[^0-9])([1-3][0-9]{3,4})(?![0-9])/);rawSid=mt?mt[1]:'';name=rawSid?raw.replace(rawSid,'').replace(/[()\[\]\s,]/g,''):raw;}var sid=AK.canonSid(rawSid);var st=roster.find(function(s){return s.sid===sid&&String(s.name).replace(/\s/g,'')===name.replace(/\s/g,'');});var external=schoolCol>=0&&AK.schoolMatch(String(r[schoolCol]||''),S.settings.schoolName||'백송고등학교')===-1; if(external)st=null;var cells=[];sh.maps.forEach(function(m,j){var c=String(r[j]||'').trim();if(c&&m.dest!=='sid'&&m.dest!=='name'&&m.dest!=='identity'&&m.dest!=='skip')cells.push({dest:m.dest,content:c,label:m.label,include:true});});return {line:sh.header+2+i,rawSid:rawSid,rawName:name,sid:st?st.sid:'',include:!!st,external:external,cells:cells};}).filter(function(r){return r.cells.length>0;});sh.confirmed=true;}
+ACT.smartSheet=function(el){var sh=S.smart.sheets[+el.dataset.i];sh.enabled=el.checked;render();};
+ACT.smartHeader=function(el){var sh=S.smart.sheets[+el.dataset.i];smartHeader(sh,+el.value);render();};
+ACT.smartMap=function(el){var sh=S.smart.sheets[+el.dataset.i];sh.maps[+el.dataset.j].dest=el.value;sh.confirmed=false;sh.rows=[];render();};
+ACT.smartPreview=function(el){try{smartBuild(S.smart.sheets[+el.dataset.i]);render();}catch(e){fail(e);}};
+ACT.smartPick=function(el){var r=S.smart.sheets[+el.dataset.i].rows[+el.dataset.r];if(r.external)return;r.sid=el.value;r.include=!!r.sid;render();};
+ACT.smartRow=function(el){var r=S.smart.sheets[+el.dataset.i].rows[+el.dataset.r];r.include=el.checked&&!!r.sid;render();};
+ACT.smartCellDest=function(el){var c=S.smart.sheets[+el.dataset.i].rows[+el.dataset.r].cells[+el.dataset.c];c.dest=el.value;c.include=c.dest!=='skip';render();};
+ACT.smartCell=function(el){var c=S.smart.sheets[+el.dataset.i].rows[+el.dataset.r].cells[+el.dataset.c];c.include=el.checked;render();};
+function smartView(){var u=S.smart;if(!u)return '<div class="empty">명렬표와 활동 목록을 불러오는 중…</div>';var html='<div class="card stack"><h2>엑셀 통합 업로드</h2><div class="note">원본 파일은 브라우저에서 읽습니다. 열 제목을 기준으로 저장 위치를 제안하고, 모호한 열은 직접 선택합니다. 학번·이름이 모두 일치해야 자동 연결합니다. 기재안은 비공개 새 버전으로 저장되며 기존 기록은 저장 확인 후 갱신됩니다. 원본의 열 제목과 예시 셀을 확인하고 학생별 셀의 저장 위치를 바꿀 수 있습니다.</div><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv" data-change="smartFile" '+(u.busy?'disabled':'')+'>'+(u.busy?'<p>파일 읽는 중…</p>':'')+'</div>';u.sheets.forEach(function(sh,i){html+='<div class="card stack" style="margin-top:14px"><label class="row"><input type="checkbox" data-change="smartSheet" data-i="'+i+'"'+(sh.enabled?' checked':'')+'> <b>'+esc(sh.label)+'</b>'+(sh.table.hidden?' (숨긴 시트)':'')+'</label>';if(!sh.enabled){html+='</div>';return;}html+='<div class="row"><span>머리글 행</span><select class="inp" style="width:auto" data-change="smartHeader" data-i="'+i+'">'+sh.table.slice(0,30).map(function(r,j){return '<option value="'+j+'"'+(j===sh.header?' selected':'')+'>'+(j+1)+'행: '+esc(r.slice(0,5).join(' / ').slice(0,110))+'</option>';}).join('')+'</select></div><div class="tbl-wrap"><table class="t"><thead><tr><th>엑셀 열</th><th>예시 셀</th><th>저장 위치</th></tr></thead><tbody>'+sh.maps.map(function(m,j){return '<tr><td>'+esc(m.label)+'</td><td style="max-width:250px;white-space:pre-wrap">'+esc(sh.table.slice(sh.header+1).map(function(r){return r[j];}).filter(Boolean).slice(0,2).join(' / ').slice(0,240))+'</td><td><select class="inp" data-change="smartMap" data-i="'+i+'" data-j="'+j+'">'+smartOpts(m.dest)+'</select>'+(!m.dest?'<div class="err">교사 판단 필요</div>':'')+'</td></tr>';}).join('')+'</tbody></table></div><button class="btn primary" data-act="smartPreview" data-i="'+i+'">열 분류 확인 및 학생별 미리보기</button>';if(sh.confirmed){html+='<p>'+sh.rows.length+'행 / 자동 연결 '+sh.rows.filter(function(r){return !!r.sid;}).length+'행. 미연결 행은 대상 학생 선택 또는 제외하세요.</p><div class="tbl-wrap" style="max-height:500px"><table class="t"><thead><tr><th>저장</th><th>원본 학생</th><th>연결 학생</th><th>셀별 저장 내용</th></tr></thead><tbody>'+sh.rows.map(function(r,j){return '<tr><td><input type="checkbox" data-change="smartRow" data-i="'+i+'" data-r="'+j+'"'+(r.include?' checked':'')+(!r.sid?' disabled':'')+'></td><td>'+esc(r.line+'행 '+r.rawSid+' '+r.rawName)+'</td><td>'+(r.sid?esc((u.roster.find(function(st){return st.sid===r.sid;})||{}).name||'')+' '+esc(r.sid):'<span class="err">'+(r.external?'타학교·기관 — 저장 제외':'미연결')+'</span>')+'<select class="inp" '+(r.external?'disabled':'')+' data-change="smartPick" data-i="'+i+'" data-r="'+j+'"><option value="">— 제외 / 미연결 —</option>'+u.roster.map(function(st){return '<option value="'+esc(st.sid)+'"'+(r.sid===st.sid?' selected':'')+'>'+esc(st.sid+' '+st.name)+'</option>';}).join('')+'</select></td><td>'+r.cells.map(function(c,k){return '<label class="row" style="align-items:flex-start"><input type="checkbox" data-change="smartCell" data-i="'+i+'" data-r="'+j+'" data-c="'+k+'"'+(c.include?' checked':'')+'><span><b>'+esc(c.label)+'</b><br><select class="inp" data-change="smartCellDest" data-i="'+i+'" data-r="'+j+'" data-c="'+k+'">'+smartOpts(c.dest,true)+'</select><span style="white-space:pre-wrap">'+esc(c.content)+'</span></span></label>';}).join('')+'</td></tr>';}).join('')+'</tbody></table></div>'; }html+='</div>';});if(u.sheets.length)html+='<div class="card row" style="margin-top:14px"><span class="muted">선택된 시트의 미리보기와 기존 기록 갱신 여부를 확인하세요.</span><button class="btn primary right" data-act="smartSave">선택한 셀 저장</button></div>';return html;}
+ACT.smartSave=function(){var u=S.smart;if(u.busy)return;var sheets=u.sheets.filter(function(sh){return sh.enabled;});if(sheets.some(function(sh){return !sh.confirmed;}))return toast('선택한 모든 시트의 열 분류와 미리보기를 확인하세요.','err');var rows=[];sheets.forEach(function(sh){sh.rows.forEach(function(r){if(!r.include||!r.sid)return;var st=u.roster.find(function(x){return x.sid===r.sid;});r.cells.forEach(function(c){if(c.include&&c.dest!=='skip')rows.push({sid:st.sid,name:st.name,dest:c.dest,content:c.content});});});});if(!rows.length)return toast('저장할 셀이 없습니다.','err');if(rows.length>1000)return toast('한 번에 1000개 셀 이하로 선택하세요.','err');var excluded=sheets.reduce(function(n,sh){return n+sh.rows.filter(function(r){return !r.include;}).length;},0);confirmBox(rows.length+'개 셀을 저장할까요? 미선택 행 '+excluded+'개는 제외됩니다. 같은 활동의 기존 내용과 진로희망은 새 내용으로 바뀌며, 기재안은 새 버전이 추가됩니다.','저장',true).then(function(ok){if(!ok)return;u.busy=true;call('smartImport',{rows:rows}).then(function(r){u.busy=false;u.sheets=[];render();toast('저장 '+r.saved+'건 / 동일 '+r.unchanged+'건','ok');}).catch(function(e){u.busy=false;fail(e);});});};
 
 </script>
 <script>start();</script>
