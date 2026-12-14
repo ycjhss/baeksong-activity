@@ -1376,6 +1376,17 @@ function statusBadge(st, forStudent) {
   return '<span class="status st-' + esc(st) + '">' + esc(lab) + '</span>';
 }
 function fmtDT(s) { return s ? String(s).slice(0, 16) : ''; }
+// 의견마다 학생이 보는 공개본 번호(pubNo)와 학생 요청 순번(no)을 붙임. pubOnly: versions가 이미 공개본만인 경우(학생 화면)
+function numberComments(cs, vs, pubOnly) {
+  var pubs = (vs || []).filter(function (v) { return pubOnly || v.pub; }).map(function (v) { return +v.v; });
+  var n = 0;
+  return (cs || []).map(function (c) {
+    var o = Object.assign({}, c);
+    o.pubNo = pubs.filter(function (v) { return v <= +c.v; }).length;
+    if (c.type === 'student') o.no = ++n;
+    return o;
+  });
+}
 function kindBadge(c) {
   if (c.type !== 'student') return '';
   return c.kind === 'add' ? '<span class="badge pri" style="margin-bottom:4px">➕ 넣고 싶은 내용</span><br>' : '<span class="badge warn" style="margin-bottom:4px">✎ 수정 요청</span><br>';
@@ -1383,7 +1394,7 @@ function kindBadge(c) {
 function commentHtml(c) {
   var who = c.type === 'student' ? '학생' : c.type === 'teacher' ? '담임' : '';
   if (c.type === 'system') return '<div class="cmt system"><div class="bub">• ' + esc(c.text) + ' <span class="xs">(' + esc(fmtDT(c.createdAt)) + ')</span></div></div>';
-  return '<div class="cmt ' + esc(c.type) + (c.resolved && c.type === 'student' ? ' resolved' : '') + '"><div><div class="bub">' + kindBadge(c) + nl2br(c.text) + '</div><div class="meta">' + esc(who) + ' ' + esc(c.author) + ' · v' + esc(c.v) + ' · ' + esc(fmtDT(c.createdAt))
+  return '<div class="cmt ' + esc(c.type) + (c.resolved && c.type === 'student' ? ' resolved' : '') + '"><div><div class="bub">' + kindBadge(c) + nl2br(c.text) + '</div><div class="meta">' + (c.no ? '<b>' + c.no + '번째 요청</b> · ' : '') + esc(who) + ' ' + esc(c.author) + ' · ' + (c.pubNo != null ? (c.pubNo ? esc(c.pubNo) + '번째 공개본' + (c.type === 'student' ? '에 보냄' : '') : '공개 전') : 'v' + esc(c.v)) + ' · ' + esc(fmtDT(c.createdAt))
     + (c.type === 'student' ? (c.resolved ? ' · <b style="color:var(--ok)">반영됨</b>' : ' · <b style="color:var(--warn)">검토 대기</b>') : '') + '</div></div></div>';
 }
 
@@ -1643,12 +1654,38 @@ function studentActs(d, c) {
   return html;
 }
 
+// 활동 기록 수정 이력(최신이 위). 수정은 "N차 수정", 학생 요청은 "N번째 요청"
+function recCounts(h) { var e = 0, q = 0; (h || []).forEach(function (x) { if (x.kind === 'edit') e++; if (x.kind === 'req') q++; }); return { edits: e, reqs: q }; }
+function recHistoryHtml(h, forStudent) {
+  var e = 0, q = 0;
+  var rows = (h || []).map(function (x) {
+    var who = x.by === 'student' ? (forStudent ? '나' : '학생') : '선생님' + (x.byName ? '(' + esc(x.byName) + ')' : '');
+    var head, body = '';
+    if (x.kind === 'edit') { e++; head = '<b>' + e + '차 수정</b>'; body = '<div class="diff small" style="margin-top:4px">' + diffHtml(x.before || '', x.after || '') + '</div>'; }
+    else if (x.kind === 'req') { q++; head = '<b style="color:#8a6100">' + q + '번째 요청</b> ✎ 내용이 달라요'; body = '<div class="small" style="margin-top:4px">' + (x.text ? nl2br(x.text) : '<span class="muted">(메모 없이 [내용이 달라요]를 눌렀어요)</span>') + '</div>'; }
+    else if (x.kind === 'reply') { head = '<b style="color:var(--pri)">↩ 선생님 답변</b>'; body = '<div class="small" style="margin-top:4px">' + nl2br(x.text) + '</div>'; }
+    else if (x.kind === 'memo') { head = '💬 메모'; body = '<div class="small" style="margin-top:4px">' + nl2br(x.text) + '</div>'; }
+    else { head = '<span style="color:var(--ok)">✓ 맞아요(확인)</span>'; }
+    return '<div style="border-left:3px solid ' + (x.kind === 'edit' ? 'var(--warn)' : x.kind === 'req' ? '#e0a800' : x.kind === 'reply' ? 'var(--pri)' : 'var(--line)') + ';padding:4px 0 6px 10px;margin-bottom:6px">'
+      + '<div class="row xs">' + head + '<span class="muted">' + who + ' · ' + esc(fmtDT(x.at)) + (x.kind === 'edit' && x.text ? ' · ' + esc(x.text) : '') + '</span></div>' + body + '</div>';
+  });
+  return rows.reverse().join('') + (forStudent ? '' : '<div class="xs muted">처음 올린 내용에서 바뀐 순서대로 번호가 붙어요. 추가는 <ins style="background:#dcf5e3;text-decoration:none">초록</ins>, 삭제는 <del style="background:#fde2e1">빨강</del>.</div>');
+}
+function recHistToggle(a, forStudent) {
+  var h = a.history || [];
+  if (!h.length) return '';
+  var c = recCounts(h), open = S.form['rh_' + a.recId];
+  var label = [c.edits ? c.edits + '차 수정까지' : '', c.reqs ? (forStudent ? '내 요청 ' : '학생 요청 ') + c.reqs + '번' : ''].filter(Boolean).join(' · ') || '확인 기록';
+  return '<div style="margin-top:8px"><button class="btn sm ghost" data-act="recHist" data-id="' + esc(a.recId) + '">' + (open ? '▲ 수정 기록 닫기' : '🕘 수정 기록 보기') + ' <span class="xs muted">(' + label + ')</span></button>'
+    + (open ? '<div style="margin-top:8px">' + recHistoryHtml(h, forStudent) + '</div>' : '') + '</div>';
+}
+ACT.recHist = function (el) { var k = 'rh_' + el.dataset.id; S.form[k] = !S.form[k]; render(); };
 function actCard(a) {
   var noteKey = 'note_' + a.recId;
   var showNote = a.check === 'issue' || a.note || S.form['open_' + a.recId];
   var changed = a.changedAt && !a.check;
   return '<div class="act ' + esc(a.check) + '"' + (changed ? ' style="border-left-color:var(--warn)"' : '') + '><div class="row"><span class="t">' + esc(a.programName) + '</span><span class="m">' + esc([a.date, a.teacher ? '담당 ' + a.teacher : ''].filter(Boolean).join(' · ')) + '</span>'
-    + (changed ? '<span class="badge warn right">🔄 내용이 수정됐어요 · 다시 확인해 주세요</span>' : '') + '</div>'
+    + (changed ? '<span class="badge warn right">🔄 ' + (recCounts(a.history).edits ? recCounts(a.history).edits + '차 ' : '') + '수정됐어요 · 다시 확인해 주세요</span>' : '') + '</div>'
     + (a.common ? '<div class="common">' + nl2br(a.common) + '</div>' : '')
     + (a.content ? '<div class="mine"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(a.content) + '</div>' : '')
     + (a.reply ? '<div class="small" style="margin-top:8px;background:var(--priSoft);border-radius:8px;padding:6px 10px">💬 <b>선생님 답변</b> <span class="xs muted">' + esc(fmtDT(a.replyAt)) + '</span><br>' + nl2br(a.reply) + '</div>' : '')
@@ -1657,6 +1694,7 @@ function actCard(a) {
     + '<button class="tog ' + (a.select ? 'on-star' : '') + '" data-act="stuSelect" data-id="' + esc(a.recId) + '">' + (a.select ? '★ 기재 희망' : '☆ 기재 희망') + '</button>'
     + (!showNote ? '<button class="tog" data-act="openNote" data-id="' + esc(a.recId) + '">💬 메모</button>' : '') + '</div>'
     + (showNote ? '<div class="notebox"><textarea class="inp" style="min-height:60px" placeholder="달라진 점, 빠진 내용, 강조하고 싶은 점 등을 적어 주세요" data-bind="' + noteKey + '">' + esc(fv(noteKey, a.note)) + '</textarea><div class="row" style="margin-top:6px"><span class="muted xs">' + (a.note ? '저장된 메모가 있어요' : '') + '</span><button class="btn sm right" data-act="saveNote" data-id="' + esc(a.recId) + '">메모 저장</button></div></div>' : '')
+    + recHistToggle(a, true)
     + '</div>';
 }
 
@@ -1811,6 +1849,7 @@ function studentDrafts(d) {
       html += '</div>';
       return;
     }
+    x = Object.assign({}, x, { comments: numberComments(x.comments, x.versions, true) });
     var vs = x.versions;
     var cur = vs[vs.length - 1];
     var isOk = x.status === '학생확인', isFinal = x.status === '최종확정';
@@ -1863,12 +1902,18 @@ ACT.stuConfirm = function (el) {
 
 /* ── 진로희망 확인 ── */
 // 진로희망 변경 기록(학생·담임 공통으로 씀)
+// 진로희망 기록: 최신이 위. 맨 처음 입력은 "처음 입력", 그 뒤는 "N차 수정"
+function careerLabels(hist) {
+  var total = (hist || []).length, firstInit = total && !hist[total - 1].before;
+  return { label: function (i) { var chron = total - i; return chron === 1 && firstInit ? '처음 입력' : (firstInit ? chron - 1 : chron) + '차 수정'; }, edits: total - (firstInit ? 1 : 0) };
+}
 function careerHistoryHtml(hist, forStudent) {
   if (!hist || !hist.length) return '<div class="muted small">아직 바뀐 기록이 없어요.</div>';
-  return '<div class="stack" style="gap:8px">' + hist.map(function (h) {
+  var L = careerLabels(hist);
+  return '<div class="stack" style="gap:8px">' + hist.map(function (h, i) {
     var who = h.by === 'student' ? (forStudent ? '나' : '학생') : '담임' + (h.byName ? '(' + esc(h.byName) + ')' : '');
-    return '<div style="border:1px solid var(--line);border-radius:10px;padding:8px 12px">'
-      + '<div class="row xs"><span class="badge ' + (h.by === 'student' ? 'pri' : '') + '">' + who + '</span><span class="muted">' + esc(fmtDT(h.at)) + '</span></div>'
+    return '<div style="border:1px solid var(--line);border-radius:10px;padding:8px 12px' + (i === 0 ? ';border-color:#bcd3ef' : '') + '">'
+      + '<div class="row xs"><b>' + L.label(i) + '</b>' + (i === 0 ? '<span class="badge pri">지금</span>' : '') + '<span class="badge ' + (h.by === 'student' ? 'pri' : '') + '">' + who + '</span><span class="muted">' + esc(fmtDT(h.at)) + '</span></div>'
       + '<div style="margin-top:4px">' + (h.before ? '<del style="background:#fde2e1">' + esc(h.before) + '</del>' : '<span class="st-mute">(없음)</span>') + ' → <ins style="background:#dcf5e3;text-decoration:none"><b>' + esc(h.after) + '</b></ins></div>'
       + (h.memo ? '<div class="small muted" style="margin-top:2px">이유·메모: ' + esc(h.memo) + '</div>' : '') + '</div>';
   }).join('') + '</div>';
@@ -1890,7 +1935,8 @@ function studentCareer(d) {
     + '<div class="row" style="margin-top:8px"><button class="btn primary" data-act="stuCareerSave">' + (c.hope ? '✎ 고쳐서 저장' : '저장') + '</button>'
     + (c.hope && c.check !== 'ok' ? '<button class="btn ok right" data-act="stuCareerOk">✓ 맞아요</button>' : '') + '</div>'
     + '<div class="hint">고치면 수정 전과 수정 후가 아래 기록에 남고, 담임선생님도 같은 기록을 봅니다.</div></div></div>';
-  html += '<div class="card" style="margin-top:14px"><h3 style="margin-top:0">🕘 진로희망 변경 기록</h3>' + careerHistoryHtml(c.history, true) + '</div>';
+  var cl = careerLabels(c.history || []);
+  html += '<div class="card" style="margin-top:14px"><h3 style="margin-top:0">🕘 진로희망 변경 기록' + (cl.edits > 0 ? ' <span class="small muted" style="font-weight:400">· 지금까지 ' + cl.edits + '번 수정</span>' : '') + '</h3>' + careerHistoryHtml(c.history, true) + '</div>';
   return html;
 }
 ACT.stuCareerOk = function () {
@@ -2156,17 +2202,20 @@ function viewDetail() {
 }
 function addActBtn() { return '<button class="btn sm" data-act="addRecord" style="margin-top:4px">+ 활동 직접 추가</button>'; }
 function sideAct(x) {
-  var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">내용 수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
+  var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">' + (recCounts(x.history).edits ? recCounts(x.history).edits + '차 ' : '내용 ') + '수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
   return '<div class="side-act"><div class="row">' + (areaOf(x.area).draft ? '' : areaBadge(x.area)) + '<span class="t">' + esc(x.programName) + '</span><span class="muted xs">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</span><span class="right row" style="gap:4px">' + flags + '</span></div>'
     + (x.common ? '<div class="muted small" style="margin-top:4px;white-space:pre-wrap">' + esc(x.common) + '</div>' : '')
     + (x.content ? '<div style="margin-top:4px;white-space:pre-wrap">' + esc(x.content) + '</div>' : '')
     + (x.note ? '<div class="small" style="margin-top:6px;background:#fff7e8;border-radius:8px;padding:6px 8px">💬 학생 메모: ' + esc(x.note) + '</div>' : '')
     + (x.reply ? '<div class="small" style="margin-top:6px;background:var(--priSoft);border-radius:8px;padding:6px 8px">↩ 내 답변 (' + esc(fmtDT(x.replyAt)) + '): ' + esc(x.reply) + '</div>' : '')
+    + recHistToggle(x, false)
     + '<div class="row" style="margin-top:6px"><span class="muted xs">' + esc(x.source ? '출처: ' + x.source : '') + '</span>' + (x.check === 'issue' ? '<button class="btn sm primary right" data-act="answerRecord" data-id="' + esc(x.recId) + '">요청 처리</button><button class="btn sm ghost" data-act="editRecord" data-id="' + esc(x.recId) + '">편집</button>' : '<button class="btn sm ghost right" data-act="editRecord" data-id="' + esc(x.recId) + '">편집</button>') + '<button class="btn sm ghost" data-act="deleteRecord" data-id="' + esc(x.recId) + '">삭제</button></div></div>';
 }
 
 function draftEditor(st, a, x) {
+  x = Object.assign({}, x, { comments: numberComments(x.comments, x.versions, false) });
   var vs = x.versions || [];
+  var pubOrd = {}, pn = 0; vs.forEach(function (v) { if (v.pub) pubOrd[v.v] = ++pn; });
   var last = vs[vs.length - 1];
   var key = 'draft_' + st.sid + '_' + a.key;
   var text = fv(key, last ? last.content : '');
@@ -2196,7 +2245,7 @@ function draftEditor(st, a, x) {
   }
   if (vs.length) {
     html += '<div class="vlist">' + vs.slice().reverse().map(function (v) {
-      return '<div class="v"><b>v' + v.v + '</b><span class="muted">' + esc(fmtDT(v.createdAt)) + '</span>' + (vo ? '' : v.pub ? '<span class="badge pri">공개</span>' : '<span class="badge">비공개</span>') + '<span class="muted xs">' + esc(v.memo || '') + '</span>'
+      return '<div class="v"><b>v' + v.v + '</b><span class="muted">' + esc(fmtDT(v.createdAt)) + '</span>' + (vo ? '' : v.pub ? '<span class="badge pri">학생에게 ' + pubOrd[v.v] + '번째 공개본</span>' : '<span class="badge">비공개(임시 저장)</span>') + '<span class="muted xs">' + esc(v.memo || '') + '</span>'
         + '<span class="right muted xs">' + AK.charCount(v.content) + '자</span>' + (v.v > 1 ? '<button class="btn sm ghost" data-act="showDiff" data-area="' + esc(a.key) + '" data-v="' + v.v + '">비교</button>' : '') + (!isFinal ? '<button class="btn sm ghost" data-act="loadVersion" data-area="' + esc(a.key) + '" data-v="' + v.v + '">불러오기</button>' : '') + '</div>';
     }).join('') + '</div>';
   }
@@ -3273,7 +3322,7 @@ function viewCareer() {
         : c.check === 'req'
         ? '<div class="small" style="background:#fff7e8;border-radius:8px;padding:6px 8px">💬 ' + esc(c.note) + ' <span class="xs muted">' + esc(fmtDT(c.noteAt)) + '</span></div><div class="row" style="margin-top:6px"><input class="inp" style="flex:1" data-bind="' + esc(rk) + '" value="' + esc(fv(rk, c.reply || '')) + '" placeholder="학생에게 답변(선택)"><button class="btn sm primary" data-act="careerDone" data-sid="' + esc(x.sid) + '">처리 완료</button></div>'
         : (c.reply ? '<span class="xs muted">↩ ' + esc(c.reply) + '</span>' : '<span class="st-mute">-</span>')) + '</td>'
-      + '<td class="c">' + (x.careerLogs ? '<button class="btn sm ghost" data-act="careerHistory" data-sid="' + esc(x.sid) + '">' + x.careerLogs + '건</button>' : '<span class="st-mute">-</span>') + '</td></tr>';
+      + '<td class="c">' + (x.careerLogs ? '<button class="btn sm ghost" data-act="careerHistory" data-sid="' + esc(x.sid) + '">' + x.careerLogs + '건 보기</button>' : '<span class="st-mute">-</span>') + '</td></tr>';
   });
   html += '</tbody></table></div><div class="hint" style="margin-top:8px">노란색 칸은 아직 저장하지 않은 변경입니다. [변경 내용 저장]을 눌러야 학생에게 보입니다. 학생 요청은 진로희망을 고치거나 답변을 적고 [처리 완료]를 누르세요(학생이 다시 확인합니다).</div>';
   return html;
