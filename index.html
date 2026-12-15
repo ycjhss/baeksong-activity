@@ -171,6 +171,14 @@ table.t td.c,table.t th.c{text-align:center}
   table.t{font-size:12.5px} table.t th,table.t td{padding:6px 7px}
 }
 
+/* 활동별 보기 */
+.bp-row.changed td{background:#fffbea}
+.bp-row.conflict td{background:var(--badSoft)}
+textarea.inp.bp-ta{min-height:0;font-size:14px;padding:7px 9px;line-height:1.6;field-sizing:content;max-height:360px}
+.bp-diff{margin-top:6px;font-size:12.5px;padding:6px 8px;line-height:1.6}
+.bp-bar{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 -2px 10px rgba(16,24,40,.08);padding:10px 14px;margin-top:12px}
+.bp-bar.dirty{border-color:#f3d9ab;background:#fffaf0}
+@media (max-width:640px){.bp-bar{padding:8px 10px;gap:6px}.bp-bar>.xs{display:none}}
 </style>
 </head>
 <body>
@@ -1956,7 +1964,7 @@ ACT.stuCareerSave = function () {
 /* ===================== 교사 · 관리자 화면 ===================== */
 function isAdmin() { return S.user && S.user.role === 'admin'; }
 function staffTabs() {
-  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['reports', '참여 신고'], ['career', '진로희망'], ['bulk', '엑셀 한 번에 올리기'], ['accounts', '학생 계정'], ['programs', '프로그램']];
+  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['byprog', '활동별 보기'], ['reports', '참여 신고'], ['career', '진로희망'], ['bulk', '엑셀 한 번에 올리기'], ['accounts', '학생 계정'], ['programs', '프로그램']];
   if (isAdmin()) t.push(['staff', '교사 계정'], ['settings', '설정'], ['logs', '접속 기록']);
   return t;
 }
@@ -1971,6 +1979,7 @@ function viewStaff() {
   if (S.tab === 'overview') body = viewOverview();
   else if (S.tab === 'detail') body = viewDetail();
   else if (S.tab === 'upload') body = viewUpload();
+  else if (S.tab === 'byprog') body = viewByProgram();
   else if (S.tab === 'reports') body = viewReports();
   else if (S.tab === 'bulk') body = viewBulk();
   else if (S.tab === 'career') body = viewCareer();
@@ -2738,7 +2747,7 @@ function viewPrograms() {
       return '<tr><td><b>' + esc(x.name) + '</b>' + (x.common ? '<div class="xs muted" style="max-width:340px;white-space:pre-wrap">' + esc(x.common.slice(0, 100)) + (x.common.length > 100 ? '…' : '') + '</div>' : '') + '</td>'
         + '<td class="nowrap">' + esc(AK.gradesLabel(x.grades)) + '</td><td>' + areaBadge(x.area) + '</td><td class="small">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</td>'
         + '<td class="c">' + x.count + '</td>' + (isAdmin() ? '' : '<td class="c">' + (x.mine || '-') + '</td>') + '<td class="small muted">' + esc(x.memo || '') + '</td>'
-        + '<td class="nowrap"><button class="btn sm" data-act="addParticipants" data-id="' + esc(x.programId) + '">참여 학생 등록</button>'
+        + '<td class="nowrap">' + ((isAdmin() ? x.count : x.mine) ? '<button class="btn sm" data-act="bpOpen" data-id="' + esc(x.programId) + '">학생별 내용</button>' : '') + '<button class="btn sm" data-act="addParticipants" data-id="' + esc(x.programId) + '">참여 학생 등록</button>'
         + (x.mineEditable ? '<button class="btn sm ghost" data-act="editProgram" data-id="' + esc(x.programId) + '">수정</button>' : '')
         + (isAdmin() ? '<button class="btn sm ghost" data-act="deleteProgram" data-id="' + esc(x.programId) + '">삭제</button>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
@@ -3978,6 +3987,292 @@ function afterRender() {
     dz.addEventListener('drop', function (e) { handleFiles(e.dataTransfer.files); });
   }
 }
+
+
+/* ===================== 활동별 보기: 한 활동에 올라간 학생별 내용을 모아 고치고 한 번에 저장 ===================== */
+// S.bp = { programId, data(programRecords 결과), draft: {recId: 고친 내용}, base: {recId: 고치기 시작할 때 저장돼 있던 내용},
+//          conflict: {recId: 1}, cls: '학년-반', only: 바뀐 학생만, saving: 저장 중 }
+function bpHas(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+function bpCount(x) { return isAdmin() ? (x.count || 0) : (x.mine || 0); }
+function bpDirty() { return S.bp && S.bp.draft ? Object.keys(S.bp.draft).length : 0; }
+function bpRec(id) { return ((S.bp && S.bp.data && S.bp.data.records) || []).filter(function (x) { return x.recId === id; })[0]; }
+function bpText(x) { return bpHas(S.bp.draft, x.recId) ? S.bp.draft[x.recId] : (x.content || ''); }
+function bpSame(a, b) { return String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim(); }
+function bpSet(x, v) {
+  var b = S.bp, id = x.recId;
+  if (bpSame(v, x.content)) { delete b.draft[id]; delete b.base[id]; return; }
+  if (!bpHas(b.base, id)) b.base[id] = x.content || '';
+  b.draft[id] = v;
+}
+function bpClear() { S.bp.draft = {}; S.bp.base = {}; S.bp.conflict = {}; }
+// 다시 그려도 쓰던 칸의 커서가 그대로 있게
+function bpRender() {
+  var a = document.activeElement, k = null;
+  if (a && a.classList && a.classList.contains('bp-ta')) k = { id: a.dataset.id, s: a.selectionStart, e: a.selectionEnd };
+  render();
+  if (!k) return;
+  var n = document.querySelector('textarea.bp-ta[data-id="' + k.id + '"]');
+  if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(k.s, k.e); } catch (e) { /* */ } }
+}
+function bpVisible() {
+  var d = S.bp && S.bp.data;
+  if (!d) return [];
+  var q = AK.normName(fv('bp_q')), cls = S.bp.cls || '';
+  return d.records.filter(function (x) {
+    if (cls && x.grade + '-' + x.cls !== cls) return false;
+    if (S.bp.only && !bpHas(S.bp.draft, x.recId) && !S.bp.conflict[x.recId]) return false;
+    return !q || AK.normName(x.sid + x.name + (x.num ? x.num + '번' : '')).indexOf(q) >= 0;
+  });
+}
+
+function viewByProgram() { return S.bp && S.bp.programId ? viewBpEditor() : viewBpList(); }
+
+function viewBpList() {
+  var p = S.programs;
+  if (!p) return '<div class="empty">불러오는 중…</div>';
+  var all = sortProgs(p).filter(function (x) { return bpCount(x) > 0; });
+  var q = AK.normName(fv('bpq')), fa = S.bpArea || '';
+  var list = all.filter(function (x) { return (!fa || x.area === fa) && (!q || AK.normName(x.name + (x.teacher || '') + (x.memo || '')).indexOf(q) >= 0); });
+  var cnt = {};
+  all.forEach(function (x) { cnt[x.area] = (cnt[x.area] || 0) + 1; });
+  var who = isAdmin() ? '전체 학생' : (S.user.grade + '학년 ' + S.user.cls + '반 학생');
+  var html = '<div class="card" style="margin-bottom:12px"><h2>활동별 보기</h2><div class="muted small">활동을 고르면 그 활동에 올라간 학생과 내용이 한 화면에 나와요. 여러 학생을 고친 뒤 [저장]을 한 번 누르면 모두 반영됩니다. (' + esc(who) + ' 기준)</div></div>';
+  if (!all.length) return html + '<div class="card empty">아직 학생 기록이 올라간 활동이 없습니다. [활동 자료 올리기]에서 파일을 올리면 여기에 나와요.</div>';
+  html += '<div class="row" style="margin-bottom:10px"><button class="chip ' + (!fa ? 'on' : '') + '" data-act="bpArea" data-v="">전체 ' + all.length + '</button>'
+    + activityAreas().filter(function (a) { return cnt[a.key]; }).map(function (a) { return '<button class="chip ' + (fa === a.key ? 'on' : '') + '" data-act="bpArea" data-v="' + esc(a.key) + '">' + esc(a.label) + ' ' + cnt[a.key] + '</button>'; }).join('')
+    + '<input class="inp" style="max-width:220px;margin-left:auto" placeholder="활동 검색" data-bind="bpq" data-oninput="rerenderSoft" value="' + esc(fv('bpq')) + '"></div>';
+  if (!list.length) return html + '<div class="card empty">해당하는 활동이 없습니다.</div>';
+  return html + '<div class="tbl-wrap"><table class="t"><thead><tr><th>활동명</th><th>대상</th><th>기록 영역</th><th class="c">학생 수</th><th></th></tr></thead><tbody>'
+    + list.map(function (x) {
+      return '<tr class="click" data-act="bpOpen" data-id="' + esc(x.programId) + '"><td><b>' + esc(x.name) + '</b>' + (x.memo ? '<div class="xs muted">' + esc(x.memo) + '</div>' : '') + '</td>'
+        + '<td class="nowrap">' + esc(AK.gradesLabel(x.grades)) + '</td><td>' + areaBadge(x.area) + '</td><td class="c">' + bpCount(x) + '명</td>'
+        + '<td class="nowrap"><button class="btn sm" data-act="bpOpen" data-id="' + esc(x.programId) + '">학생별 내용 보기</button></td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+function viewBpEditor() {
+  var b = S.bp, d = b.data;
+  var back = '<div class="row" style="margin-bottom:10px"><button class="btn sm ghost" data-act="bpBack">← 활동 목록</button></div>';
+  if (!d) return back + '<div class="empty">불러오는 중…</div>';
+  var p = d.program, recs = d.records, vis = bpVisible(), dirty = bpDirty();
+  var meta = [AK.gradesLabel(p.grades), p.date, p.teacher].filter(Boolean).join(' · ');
+  var html = back + '<div class="card" style="margin-bottom:12px"><div class="row"><h2 style="margin:0">' + esc(p.name) + '</h2>' + areaBadge(p.area) + '<span class="muted small">' + esc(meta) + '</span>'
+    + '<span class="right muted small">' + (d.scope ? esc(d.scope.grade + '학년 ' + d.scope.cls + '반 ') : '') + '학생 ' + recs.length + '명</span></div>'
+    + (p.common ? '<div class="note" style="margin-top:10px"><b>공통 활동 내용</b> <span class="xs">(참여 학생 모두에게 함께 보여요 · [프로그램] 탭의 [수정]에서 바꿀 수 있어요)</span><div style="white-space:pre-wrap;margin-top:4px">' + esc(p.common) + '</div></div>' : '')
+    + '</div>';
+  if (!recs.length) return html + '<div class="card empty">' + (d.scope ? '우리 반 학생 중 이 활동에 올라간 학생이 없습니다.' : '이 활동에 올라간 학생이 없습니다.') + '</div>';
+  html += '<div class="card" style="margin-bottom:12px"><div class="row"><b style="margin-right:4px">한꺼번에 고치기</b>'
+    + '<input class="inp" style="max-width:200px" placeholder="찾을 말" data-bind="bp_find" value="' + esc(fv('bp_find')) + '">'
+    + '<span class="muted">→</span><input class="inp" style="max-width:200px" placeholder="바꿀 말 (비우면 지움)" data-bind="bp_repl" value="' + esc(fv('bp_repl')) + '">'
+    + '<button class="btn sm" data-act="bpReplace">모두 바꾸기</button>'
+    + '<span class="right row" style="gap:4px"><button class="btn sm ghost" data-act="bpTidy" data-v="nl">줄바꿈 없애기</button><button class="btn sm ghost" data-act="bpTidy" data-v="sp">겹친 띄어쓰기 정리</button></span></div>'
+    + '<div class="hint">아래 목록에 지금 보이는 학생 모두에게 적용돼요. [저장]을 누르기 전에는 시트에 들어가지 않고, 학생마다 [되돌리기]할 수 있어요.</div></div>';
+  var clsSel = '';
+  if (!d.scope && d.classes.length > 1) {
+    clsSel = '<select class="inp" style="width:auto" data-change="bpCls"><option value="">모든 반 (' + recs.length + '명)</option>'
+      + d.classes.map(function (c) { var k = c.grade + '-' + c.cls; return '<option value="' + esc(k) + '"' + (b.cls === k ? ' selected' : '') + '>' + esc(c.grade + '학년 ' + c.cls + '반') + ' (' + c.count + '명)</option>'; }).join('') + '</select>';
+  }
+  html += '<div class="row" style="margin-bottom:10px">' + clsSel
+    + '<input class="inp" style="max-width:200px" placeholder="학번·이름 찾기" data-bind="bp_q" data-oninput="rerenderSoft" value="' + esc(fv('bp_q')) + '">'
+    + '<button class="chip ' + (b.only ? 'on' : '') + '" data-act="bpOnly" id="bpOnlyChip">바뀐 학생만 ' + dirty + '</button>'
+    + '<span class="right muted small">' + vis.length + '명 보는 중</span></div>';
+  if (!vis.length) html += '<div class="card empty">조건에 맞는 학생이 없습니다.</div>';
+  else html += '<div class="tbl-wrap"><table class="t"><thead><tr><th>학생</th><th>활동 내용</th><th>학생 확인 · 기록</th></tr></thead><tbody>' + vis.map(bpRowHtml).join('') + '</tbody></table></div>';
+  return html + bpBarHtml();
+}
+
+function bpRowHtml(x) {
+  var b = S.bp, v = bpText(x), changed = bpHas(b.draft, x.recId), conflict = !!b.conflict[x.recId];
+  var rows = Math.max(2, Math.min(10, Math.ceil(AK.charCount(v) / 48) + v.split('\n').length - 1));
+  return '<tr class="bp-row' + (changed ? ' changed' : '') + (conflict ? ' conflict' : '') + '" id="bpr_' + esc(x.recId) + '">'
+    + '<td class="nowrap"><b>' + esc((x.num ? x.num + '번 ' : '') + x.name) + '</b><div class="xs muted">' + esc(x.sid) + (b.data.scope ? '' : ' · ' + esc(x.grade + '-' + x.cls)) + '</div></td>'
+    + '<td style="min-width:320px;width:62%">'
+    + (conflict ? '<div class="note warn" style="margin-bottom:6px">이 화면을 연 뒤 다른 곳에서 내용이 먼저 바뀌어 이 학생은 저장하지 않았어요. 아래 \'바뀐 부분\'은 지금 저장된 내용과 비교한 거예요. 확인한 뒤 다시 [저장]하세요.</div>' : '')
+    + '<textarea class="inp bp-ta" rows="' + rows + '" data-oninput="bpInput" data-id="' + esc(x.recId) + '">' + esc(v) + '</textarea>'
+    + '<div id="bpm_' + esc(x.recId) + '">' + bpMetaHtml(x, v) + '</div></td>'
+    + '<td class="small" style="min-width:150px">' + bpStatusHtml(x) + '<div id="bpv_' + esc(x.recId) + '" style="margin-top:6px">' + bpRevertBtn(x, changed) + '</div></td></tr>';
+}
+function bpRevertBtn(x, changed) { return changed ? '<button class="btn sm ghost" data-act="bpRevert" data-id="' + esc(x.recId) + '">↺ 되돌리기</button>' : ''; }
+function bpMetaHtml(x, v) {
+  var changed = !bpSame(v, x.content);
+  return '<div class="xs muted" style="margin-top:4px">' + AK.charCount(v) + '자 · ' + AK.neisBytes(v) + '바이트' + (changed ? ' · <b style="color:var(--warn)">고침 (저장 전)</b>' : '') + '</div>'
+    + (changed ? '<div class="diff bp-diff">' + diffHtml(x.content || '', v) + '</div>' : '');
+}
+function bpStatusHtml(x) {
+  var s = [];
+  if (x.check === 'ok') s.push('<span class="badge ok">학생 ✓ 맞아요</span>');
+  else if (x.check === 'issue') s.push('<span class="badge warn">학생 ✎ 수정 요청</span>');
+  else if (x.changedAt) s.push('<span class="badge warn">학생 재확인 대기</span>');
+  else s.push('<span class="badge">학생 확인 전</span>');
+  if (x.select) s.push('<span class="badge pri">★ 기재 희망</span>');
+  var html = '<div class="row" style="gap:4px">' + s.join('') + '</div>';
+  if (x.note) html += '<div class="xs" style="margin-top:6px;background:#fff7e8;border-radius:8px;padding:4px 8px">💬 학생 메모: ' + esc(x.note) + '</div>';
+  var info = [];
+  if (x.edits) info.push(x.edits + '차 수정됨');
+  if (x.reqs) info.push('학생 요청 ' + x.reqs + '번');
+  if (x.reply) info.push('답변함');
+  if (x.area && x.area !== S.bp.data.program.area) info.push('이 학생만 영역: ' + areaOf(x.area).label);
+  if (info.length) html += '<div class="xs muted" style="margin-top:4px">' + esc(info.join(' · ')) + '</div>';
+  return html;
+}
+function bpBarHtml() {
+  var n = bpDirty();
+  return '<div class="bp-bar' + (n ? ' dirty' : '') + '" id="bpBar"><span>' + (n ? '바뀐 학생 <b>' + n + '</b>명 · 아직 저장 전' : '바뀐 내용 없음') + '</span>'
+    + '<span class="xs muted">저장하면 바뀐 학생은 학생 확인(✓)이 풀려 다시 확인하게 되고, 수정 기록에 남아요.</span>'
+    + '<span class="right row" style="gap:6px"><button class="btn sm ghost" data-act="bpRevertAll"' + (n ? '' : ' disabled') + '>모두 되돌리기</button>'
+    + '<button class="btn primary" data-act="bpSave"' + (n && !S.bp.saving ? '' : ' disabled') + '>' + (S.bp.saving ? '저장 중…' : '저장' + (n ? ' (' + n + '명)' : '')) + '</button></span></div>';
+}
+function bpRefreshBar() {
+  var bar = document.getElementById('bpBar');
+  if (bar) bar.outerHTML = bpBarHtml();
+  var chip = document.getElementById('bpOnlyChip');
+  if (chip) chip.textContent = '바뀐 학생만 ' + bpDirty();
+}
+
+function bpOpen(id) {
+  S.tab = 'byprog';
+  S.bp = { programId: id, data: null, draft: {}, base: {}, conflict: {}, cls: '', only: false, saving: false };
+  S.form.bp_q = '';
+  render();
+  bpLoad();
+}
+function bpLoad() {
+  var id = S.bp && S.bp.programId;
+  if (!id) return Promise.resolve();
+  return call('programRecords', { programId: id }).then(function (d) {
+    if (!S.bp || S.bp.programId !== id) return;
+    S.bp.data = d;
+    if (S.bp.cls && !d.classes.some(function (c) { return c.grade + '-' + c.cls === S.bp.cls; })) S.bp.cls = '';
+    bpRender();
+  }).catch(fail);
+}
+// 저장하지 않은 수정이 있으면 물어본 뒤 이동
+function bpLeave(go) {
+  var n = bpDirty();
+  if (!n) { go(); return; }
+  confirmBox('저장하지 않은 수정이 ' + n + '명 있습니다. 저장하지 않고 나갈까요?', '저장하지 않고 나가기', true).then(function (ok) {
+    if (ok) { bpClear(); go(); }
+  });
+}
+
+ACT.bpArea = function (el) { S.bpArea = el.dataset.v; render(); };
+ACT.bpOpen = function (el) { bpOpen(el.dataset.id); };
+ACT.bpBack = function () { bpLeave(function () { S.bp = null; render(); loadPrograms(); }); };
+ACT.bpCls = function (el) { S.bp.cls = el.value; render(); };
+ACT.bpOnly = function () { S.bp.only = !S.bp.only; render(); };
+ACT.bpInput = function (el) {
+  var x = bpRec(el.dataset.id);
+  if (!x) return;
+  bpSet(x, el.value);
+  var changed = bpHas(S.bp.draft, x.recId);
+  var tr = document.getElementById('bpr_' + x.recId);
+  if (tr) tr.classList.toggle('changed', changed);
+  var m = document.getElementById('bpm_' + x.recId);
+  if (m) m.innerHTML = bpMetaHtml(x, el.value);
+  var r = document.getElementById('bpv_' + x.recId);
+  if (r) r.innerHTML = bpRevertBtn(x, changed);
+  bpRefreshBar();
+};
+ACT.bpRevert = function (el) { var id = el.dataset.id; delete S.bp.draft[id]; delete S.bp.base[id]; delete S.bp.conflict[id]; render(); };
+ACT.bpRevertAll = function () {
+  var n = bpDirty();
+  if (!n) return;
+  confirmBox(n + '명의 고친 내용을 모두 처음대로 되돌릴까요?', '되돌리기', true).then(function (ok) { if (ok) { bpClear(); render(); } });
+};
+ACT.bpReplace = function () {
+  var f = fv('bp_find'), r = fv('bp_repl');
+  if (!f) return toast('찾을 말을 입력하세요.', 'err');
+  var n = 0, hits = 0;
+  bpVisible().forEach(function (x) {
+    var parts = bpText(x).split(f);
+    if (parts.length < 2) return;
+    hits += parts.length - 1; n++;
+    bpSet(x, parts.join(r));
+  });
+  if (!hits) return toast('지금 보이는 학생의 내용에 "' + f + '"이(가) 없어요.', 'err');
+  render();
+  toast(n + '명에서 ' + hits + '곳을 바꿨어요. 확인한 뒤 [저장]을 눌러 주세요.', 'ok');
+};
+ACT.bpTidy = function (el) {
+  var kind = el.dataset.v, n = 0;
+  bpVisible().forEach(function (x) {
+    var cur = bpText(x), nv;
+    if (kind === 'nl') nv = cur.replace(/[ \t ]*\n+[ \t ]*/g, ' ').trim();
+    else nv = cur.split('\n').map(function (l) { return l.replace(/[ \t ]{2,}/g, ' ').trim(); }).join('\n').trim();
+    if (bpSame(nv, cur)) return;
+    n++;
+    bpSet(x, nv);
+  });
+  if (!n) return toast(kind === 'nl' ? '지금 보이는 학생 중 줄바꿈이 들어간 내용이 없어요.' : '지금 보이는 학생 중 겹친 띄어쓰기가 있는 내용이 없어요.');
+  render();
+  toast(n + '명의 내용을 정리했어요. 확인한 뒤 [저장]을 눌러 주세요.', 'ok');
+};
+ACT.bpSave = function () {
+  var b = S.bp, ids = Object.keys((b && b.draft) || {});
+  if (b && b.saving) return toast('저장하는 중이에요. 잠시만 기다려 주세요.');
+  if (!ids.length) return toast('바뀐 내용이 없습니다.');
+  var sent = {};
+  var edits = ids.map(function (id) { var x = bpRec(id); sent[id] = b.draft[id]; return { recId: id, content: b.draft[id], base: bpHas(b.base, id) ? b.base[id] : (x ? x.content : null) }; });
+  var empty = edits.filter(function (e) { return !String(e.content).trim(); }).length;
+  var pid = b.programId;
+  confirmBox(ids.length + '명의 활동 내용을 저장할까요?'
+    + (empty ? '\n그중 ' + empty + '명은 내용을 모두 지웠어요. 저장하면 이 학생의 개별 활동 내용이 비게 됩니다.' : '')
+    + '\n저장하면 이 학생들은 학생 확인(✓)이 풀려 다시 확인하게 됩니다.', '저장').then(function (ok) {
+    if (!ok || !S.bp || S.bp.programId !== pid || S.bp.saving) return;
+    S.bp.saving = true; bpRefreshBar();
+    call('saveProgramRecords', { programId: pid, edits: edits }).then(function (r) {
+      var conf = {};
+      (r.conflicts || []).forEach(function (c) { conf[c.recId] = 1; });
+      return call('programRecords', { programId: pid }).then(function (d) {
+        if (!S.bp || S.bp.programId !== pid) return;
+        var bp = S.bp, nd = {}, nb = {}, nc = {};
+        bp.data = d;
+        // 저장한 것은 지우고, 먼저 바뀌어 건너뛴 것과 저장하는 동안 새로 고친 것은 남김
+        Object.keys(bp.draft).forEach(function (id) {
+          var cur = bp.draft[id], x = bpRec(id);
+          if (!x) return;
+          if (conf[id]) { nd[id] = cur; nb[id] = x.content || ''; nc[id] = 1; return; }
+          if (bpHas(sent, id) && cur === sent[id]) return;
+          if (bpSame(cur, x.content)) return;
+          nd[id] = cur; nb[id] = bpHas(bp.base, id) ? bp.base[id] : (x.content || '');
+        });
+        bp.draft = nd; bp.base = nb; bp.conflict = nc; bp.saving = false;
+        bpRender();
+        var msg = r.saved ? r.saved + '명 저장했어요.' + (r.same ? ' (' + r.same + '명은 내용이 같아 그대로 두었어요)' : '') : ((r.conflicts || []).length ? '' : '바뀐 내용이 없어 그대로 두었어요.');
+        if (msg) toast(msg, r.saved ? 'ok' : '');
+        if (r.conflicts && r.conflicts.length) {
+          infoBox('저장하지 않은 학생이 있어요', '<p style="margin-top:0">아래 학생은 이 화면을 연 뒤 다른 곳(학생 상세, 학생 요청 처리 등)에서 내용이 먼저 바뀌어 덮어쓰지 않았어요. 빨간 줄에서 지금 저장된 내용과 비교한 뒤 다시 [저장]하세요.</p><div class="small">'
+            + r.conflicts.map(function (c) { return esc(c.sid + ' ' + c.name); }).join('<br>') + '</div>');
+        }
+      });
+    }).catch(function (e) { if (S.bp) { S.bp.saving = false; bpRefreshBar(); } fail(e); });
+  });
+};
+
+// 탭 이동·로그아웃 때 저장 안 한 수정 확인, 다시 로그인하면 활동별 보기 상태 비우기
+(function () {
+  var tab0 = ACT.stafftab;
+  ACT.stafftab = function (el) {
+    var to = el.dataset.v;
+    if (S.tab === 'byprog' && to !== 'byprog') { bpLeave(function () { tab0(el); }); return; }
+    tab0(el);
+    if (to === 'byprog') {
+      if (S.bp && S.bp.programId) { if (!bpDirty()) { S.bp.data = null; render(); bpLoad(); } }
+      else loadPrograms();
+    }
+  };
+  var out0 = ACT.logout;
+  ACT.logout = function (el, ev) { bpLeave(function () { S.bp = null; S.bpArea = ''; out0(el, ev); }); };
+})();
+var bpEnterApp0 = enterApp;
+enterApp = function () { S.bp = null; S.bpArea = ''; return bpEnterApp0.apply(this, arguments); };
+window.addEventListener('beforeunload', function (e) { if (S.view === 'staff' && bpDirty()) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('keydown', function (e) {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S') && S.view === 'staff' && S.tab === 'byprog' && S.bp && S.bp.data && !document.querySelector('.modal-back')) {
+    e.preventDefault();
+    if (bpDirty()) ACT.bpSave();
+  }
+});
 
 </script>
 <script>start();</script>
