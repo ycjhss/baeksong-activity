@@ -535,6 +535,19 @@ var AK = (function () {
     return p ? (ix.byGCN[p.g + '-' + p.c + '-' + p.n] || null) : null;
   }
 
+  // 작성 예시·작성 요령 줄(기록도 공통 내용도 아님)
+  var EXAMPLE_RE = /예시|작성\s*요령|기재\s*요령|샘플|sample/i;
+  // 학생 한 명을 가리키는 표시가 있는 글인지: 5자리 학번 꼴, 학년-반-번호, "1학년 3반 23번", 명렬표의 4자리 학번
+  function idLike(text, ix) {
+    var t = str(text);
+    if (/(^|[^\d])[1-3](0[1-9]|1\d)(0[1-9]|[1-9]\d)(?!\d)/.test(t)) return true;
+    if (/(^|[^\d-])[1-3]\s*-\s*\d{1,2}\s*-\s*\d{1,2}(?![\d-])/.test(t)) return true;
+    if (/[1-3]\s*학년\s*\d{1,2}\s*반\s*\d{1,2}\s*번/.test(t)) return true;
+    var tks = tokensOf(t);
+    for (var i = 0; i < tks.length; i++) if (/^\d{4}$/.test(tks[i]) && ix && ix.bySid[canonSid(tks[i])]) return true;
+    return false;
+  }
+
   function findStudent(cells, ix, roles, isText, ctx) {
     var res = { status: 'none', student: null, options: [], idCells: {}, hint: '' };
     var sidHits = [], nameHits = [], gcnHit = null, unknownSid = '', clsHint = '', gradeHint = '';
@@ -969,7 +982,7 @@ var AK = (function () {
       var hg = (hintTxt.match(/([1-3])\s*학년/) || [])[1] || '';
       var hc = hg ? ((hintTxt.match(/[1-3]\s*학년\s*(\d{1,2})\s*반/) || [])[1] || '') : '';
       var ctx = { grade: n(hg), cls: n(hc) };
-      var entries = [], pre = [], title = '', current = null, groups = {}, tables = [];
+      var entries = [], pre = [], title = '', current = null, groups = {}, tables = [], dropped = 0;
       var dates = {};
       unit.blocks.forEach(function (b, bi) {
         var rows = b.rows || [];
@@ -992,7 +1005,18 @@ var AK = (function () {
         var dateCol = roles ? roles.indexOf('date') : -1;
         var lastProg = '';
         rows.forEach(function (cells0, ri) {
-          if (header && ri < header.index) { var cells = cells0; var t0 = cells.filter(function (c) { return c; }).join(' '); if (t0) { if (!title && t0.length >= 3 && t0.length <= 60) title = t0; else pre.push(t0); } return; }
+          if (header && ri < header.index) {
+            // 머리글 위 줄: 제목·안내문이면 제목/공통 내용 후보. 학생 줄(정렬·복사 실수 등)이면 아래 학생 줄과 똑같이 읽음
+            var filled = cells0.filter(function (c) { return normCell(c); });
+            var t0 = filled.join(' ');
+            if (!t0 || EXAMPLE_RE.test(t0)) return;
+            // 학번 꼴·학년-반-번호가 있거나, 명렬표 학생(학번·이름)과 맞을 때만 학생 줄로 봄
+            // ('unknown'은 학번 열 자리에 숫자만 있어도 나오므로 제목·안내문을 학생 줄로 오해하지 않게 뺌)
+            var fst = findStudent(cells0, ix, roles, false, ctx).status;
+            var stuRow = idLike(t0, ix) || fst === 'ok' || fst === 'mismatch' || fst === 'ambiguous';
+            if (!stuRow) { if (!title && t0.length >= 3 && t0.length <= 60) title = t0; else pre.push(t0); return; }
+            if (filled.length < 2 && t0.length <= 60) { dropped++; return; }
+          }
           if (header && ri === header.index) { current = null; return; }
           var isText = b.kind === 'text';
           if (isText && detectHeader([cells0])) return;
@@ -1032,7 +1056,7 @@ var AK = (function () {
             // 이어지는 내용(병합 셀 / 줄바꿈)
             var idEmpty = !roles || (['sid', 'name', 'gcn'].every(function (role) { var i = roles.indexOf(role); return i < 0 || !normCell(cells[i]); }));
             if (current && idEmpty && (isText || current.block === bi)) { current.cellsList.push({ cells: cells, idCells: f.idCells }); return; }
-            if (!entries.length) { var t = nonEmpty.join(' '); if (!title && t.length >= 3 && t.length <= 60 && !/^\d+$/.test(t)) title = t; else pre.push(t); }
+            if (!entries.length) { var t = nonEmpty.join(' '); if (EXAMPLE_RE.test(t)) return; if (idLike(t, ix)) { dropped++; return; } if (!title && t.length >= 3 && t.length <= 60 && !/^\d+$/.test(t)) title = t; else pre.push(t); }
             return;
           }
           var e = { status: f.status, student: f.status === 'mismatch' ? null : f.student, options: f.options, hint: f.hint, how: f.how, block: bi, table: tinfo, cellsList: [{ cells: cells, idCells: f.idCells }], group: prog, strip: [f.sidToken || '', f.nameToken || '', f.docName || '', schStrip] };
@@ -1041,7 +1065,7 @@ var AK = (function () {
         }
       });
       if (!entries.length) return;
-      var preText = pre.join('\n');
+      var preText = pre.filter(function (t) { if (idLike(t, ix)) { dropped++; return false; } return true; }).join('\n');
       var allTxt = title + '\n' + preText;
       var baseName = cleanTitle(title) || cleanTitle(doc.fileName);
       if (doc.units.length > 1 && unit.label) baseName = cleanTitle(doc.fileName) + ' - ' + unit.label;
@@ -1058,7 +1082,7 @@ var AK = (function () {
         var c = {
           fileName: base.fileName, label: base.label + (g ? (base.label ? ' / ' : '') + g : ''), unit: ui, hidden: !!unit.hidden,
           name: name, area: suggestArea(name + ' ' + (g ? '' : title + ' ' + base.common) + ' ' + doc.fileName, areas),
-          date: base.date, teacher: base.teacher, common: g ? '' : base.common,
+          date: base.date, teacher: base.teacher, common: g ? '' : base.common, commonDropped: g ? 0 : dropped,
           tables: tables, rows: [],
         };
         groups[g].forEach(function (e) {
@@ -1259,7 +1283,7 @@ function rawCall(req) {
     return new Promise(function (resolve, reject) {
       google.script.run
         .withSuccessHandler(resolve)
-        .withFailureHandler(function (err) { reject(new Error((err && err.message) || '서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.')); })
+        .withFailureHandler(function (err) { reject(transientErr((err && err.message) || '서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.')); })
         .api(req);
     });
   }
@@ -1271,22 +1295,45 @@ function rawCall(req) {
     }).then(function (r) {
       return r.text().then(function (t) {
         try { return JSON.parse(t); }
-        catch (e) { throw new Error('서버 응답을 읽지 못했습니다. Apps Script를 [배포 관리 → 수정 → 새 버전]으로 다시 배포했는지 확인하세요.'); }
+        catch (e) {
+          // 구글 한도 초과(동시에 너무 많은 실행)·일시 오류는 잠시 뒤 다시 보내면 됨
+          if (r.status === 429 || r.status >= 500 || /too many|simultaneous|invoked|exceeded|quota|try again|temporar/i.test(t)) throw transientErr('접속이 몰려 서버가 응답하지 못했습니다. 잠시 후 다시 시도하세요.');
+          throw new Error('서버 응답을 읽지 못했습니다. Apps Script를 [배포 관리 → 수정 → 새 버전]으로 다시 배포했는지 확인하세요.');
+        }
       });
-    }, function () { throw new Error('서버에 연결하지 못했습니다. 인터넷 연결이나 웹앱 주소(API_URL)를 확인하세요.'); });
+    }, function () { throw transientErr('서버에 연결하지 못했습니다. 인터넷 연결이나 웹앱 주소(API_URL)를 확인하세요.'); });
   }
   return Promise.reject(new Error('서버 주소가 설정되지 않았습니다. index.html 맨 위의 API_URL을 확인하세요.'));
 }
-function call(action, data) {
+// 접속이 몰릴 때: 서버가 잠깐 바쁘면(BUSY, 아직 아무것도 하지 않은 상태) 잠시 뒤 자동으로 다시 보냄.
+// 연결 실패·구글 한도 초과는 읽기·로그인 요청만 다시 보냄(쓰기는 이미 반영됐을 수 있으므로)
+var SAFE_RETRY = { boot: 1, studentLogin: 1, staffLogin: 1, me: 1, logout: 1, studentHome: 1, classOverview: 1, studentDetail: 1, rosterForMatch: 1, listPrograms: 1, programParticipants: 1, programRecords: 1, staffAlerts: 1, listReports: 1, exportClass: 1, listStaff: 1, getSettings: 1, getLogs: 1, classList: 1 };
+var RETRY_WAIT = [1500, 3000, 5000, 8000];
+function transientErr(msg) { var e = new Error(msg); e.transient = true; return e; }
+function retryLater(action, data, tries) {
+  if (tries === 0) toast('접속이 몰려 잠시 기다렸다가 다시 보내는 중이에요…');
+  var wait = RETRY_WAIT[tries] + Math.floor(Math.random() * 800);
+  return new Promise(function (ok) { setTimeout(ok, wait); }).then(function () { return call(action, data, tries + 1); });
+}
+function call(action, data, tries) {
+  tries = tries || 0;
   setBusy(1);
   return rawCall({ action: action, token: S.token, data: data || {} }).then(function (res) {
     setBusy(-1);
     if (!res) throw new Error('서버 응답이 없습니다.');
     if (res.ok) return res.data;
+    if (res.code === 'BUSY' && tries < RETRY_WAIT.length) return retryLater(action, data, tries);
     if (res.code === 'AUTH') { expire(res.error); throw Object.assign(new Error(res.error), { silent: true }); }
     if (res.code === 'MUSTCHANGE') { S.user && (S.user.mustChange = true); S.view = 'mustChange'; render(); throw Object.assign(new Error(res.error), { silent: true }); }
     throw new Error(res.error || '오류가 발생했습니다.');
-  }, function (err) { setBusy(-1); throw err; });
+  }, function (err) {
+    setBusy(-1);
+    if (err && err.transient) {
+      if (SAFE_RETRY[action] && tries < 3) return retryLater(action, data, tries);
+      if (!SAFE_RETRY[action]) throw new Error('접속이 몰려 서버 응답을 받지 못했습니다. 저장됐는지 새로고침해서 확인한 뒤 다시 해 주세요.');
+    }
+    throw err;
+  });
 }
 function fail(e) { if (e && e.silent) return; toast((e && e.message) || String(e), 'err'); }
 
@@ -1694,7 +1741,7 @@ function actCard(a) {
   var changed = a.changedAt && !a.check;
   return '<div class="act ' + esc(a.check) + '"' + (changed ? ' style="border-left-color:var(--warn)"' : '') + '><div class="row"><span class="t">' + esc(a.programName) + '</span><span class="m">' + esc([a.date, a.teacher ? '담당 ' + a.teacher : ''].filter(Boolean).join(' · ')) + '</span>'
     + (changed ? '<span class="badge warn right">🔄 ' + (recCounts(a.history).edits ? recCounts(a.history).edits + '차 ' : '') + '수정됐어요 · 다시 확인해 주세요</span>' : '') + '</div>'
-    + (a.common ? '<div class="common">' + nl2br(a.common) + '</div>' : '')
+    + (a.common ? '<div class="common"><span class="xs muted">함께한 활동 안내</span><br>' + nl2br(a.common) + '</div>' : '')
     + (a.content ? '<div class="mine"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(a.content) + '</div>' : '')
     + (a.reply ? '<div class="small" style="margin-top:8px;background:var(--priSoft);border-radius:8px;padding:6px 10px">💬 <b>선생님 답변</b> <span class="xs muted">' + esc(fmtDT(a.replyAt)) + '</span><br>' + nl2br(a.reply) + '</div>' : '')
     + '<div class="acts"><button class="tog ' + (a.check === 'ok' ? 'on-ok' : '') + '" data-act="stuCheck" data-id="' + esc(a.recId) + '" data-v="ok">✓ 맞아요</button>'
@@ -2213,7 +2260,7 @@ function addActBtn() { return '<button class="btn sm" data-act="addRecord" style
 function sideAct(x) {
   var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">' + (recCounts(x.history).edits ? recCounts(x.history).edits + '차 ' : '내용 ') + '수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
   return '<div class="side-act"><div class="row">' + (areaOf(x.area).draft ? '' : areaBadge(x.area)) + '<span class="t">' + esc(x.programName) + '</span><span class="muted xs">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</span><span class="right row" style="gap:4px">' + flags + '</span></div>'
-    + (x.common ? '<div class="muted small" style="margin-top:4px;white-space:pre-wrap">' + esc(x.common) + '</div>' : '')
+    + (x.common ? '<div class="small" style="margin-top:6px;background:var(--soft);border-radius:8px;padding:6px 10px;white-space:pre-wrap;color:#344054"><span class="xs muted">공통 활동 내용 · 이 활동 참여 학생 모두에게 보여요</span><br>' + esc(x.common) + '</div>' + (x.commonWarn ? '<div class="note warn small" style="margin-top:6px">⚠ 이 공통 활동 내용에 학생(' + esc(x.commonWarn) + ')의 학번이 들어 있어, 학생 화면에는 보이지 않게 막았어요. [프로그램] 탭에서 이 활동의 [수정]을 눌러 고쳐 주세요.</div>' : '') : '')
     + (x.content ? '<div style="margin-top:4px;white-space:pre-wrap">' + esc(x.content) + '</div>' : '')
     + (x.note ? '<div class="small" style="margin-top:6px;background:#fff7e8;border-radius:8px;padding:6px 8px">💬 학생 메모: ' + esc(x.note) + '</div>' : '')
     + (x.reply ? '<div class="small" style="margin-top:6px;background:var(--priSoft);border-radius:8px;padding:6px 8px">↩ 내 답변 (' + esc(fmtDT(x.replyAt)) + '): ' + esc(x.reply) + '</div>' : '')
@@ -2744,7 +2791,7 @@ function viewPrograms() {
   if (!list.length) return html + '<div class="card empty">해당하는 활동이 없습니다. [+ 활동 추가]로 넣을 수 있어요.</div>';
   html += '<div class="tbl-wrap"><table class="t"><thead><tr><th>활동명</th><th>대상</th><th>기록 영역</th><th>일자 · 담당</th><th class="c">참여<br><span class="xs muted">전체</span></th>' + (isAdmin() ? '' : '<th class="c">참여<br><span class="xs muted">우리 반</span></th>') + '<th>비고</th><th></th></tr></thead><tbody>'
     + list.map(function (x) {
-      return '<tr><td><b>' + esc(x.name) + '</b>' + (x.common ? '<div class="xs muted" style="max-width:340px;white-space:pre-wrap">' + esc(x.common.slice(0, 100)) + (x.common.length > 100 ? '…' : '') + '</div>' : '') + '</td>'
+      return '<tr><td><b>' + esc(x.name) + '</b>' + (x.commonWarn ? '<div class="xs st-bad" style="margin-top:2px">⚠ 공통 활동 내용에 학생(' + esc(x.commonWarn) + ') 학번이 들어 있어요 · [수정]에서 고쳐 주세요</div>' : '') + (x.common ? '<div class="xs muted" style="max-width:340px;white-space:pre-wrap">' + esc(x.common.slice(0, 100)) + (x.common.length > 100 ? '…' : '') + '</div>' : '') + '</td>'
         + '<td class="nowrap">' + esc(AK.gradesLabel(x.grades)) + '</td><td>' + areaBadge(x.area) + '</td><td class="small">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</td>'
         + '<td class="c">' + x.count + '</td>' + (isAdmin() ? '' : '<td class="c">' + (x.mine || '-') + '</td>') + '<td class="small muted">' + esc(x.memo || '') + '</td>'
         + '<td class="nowrap">' + ((isAdmin() ? x.count : x.mine) ? '<button class="btn sm" data-act="bpOpen" data-id="' + esc(x.programId) + '">학생별 내용</button>' : '') + '<button class="btn sm" data-act="addParticipants" data-id="' + esc(x.programId) + '">참여 학생 등록</button>'
@@ -3799,6 +3846,12 @@ function candHtml(c) {
       }
     }
   }
+  if (c.mode === 'old' && c.programId) {
+    var tp = progs.filter(function (p) { return p.programId === c.programId; })[0];
+    if (c.common && tp && tp.common) html += '<div class="small muted" style="margin-top:8px">이 활동에는 이미 공통 활동 내용이 있어서, 파일 앞부분의 글은 넣지 않아요.</div>';
+    else if (c.common) html += '<div style="margin-top:8px"><label class="f">공통 활동 내용 · 이 활동의 공통 내용이 비어 있어 함께 저장돼요 (참여 학생 모두에게 보임)</label><textarea class="inp" style="min-height:56px" data-cf="common" data-id="' + c.id + '">' + esc(c.common) + '</textarea><div class="hint">학생 한 명의 내용이면 지운 뒤 저장하세요.</div></div>';
+  }
+  if (c.commonDropped) html += '<div class="small muted" style="margin-top:6px">학번·이름이 들어 있는 줄 ' + c.commonDropped + '개는 공통 활동 내용에 넣지 않았어요.</div>';
   if (c.mode === 'new') {
     html += '<div class="grid3" style="margin-top:10px"><div style="grid-column:span 1"><label class="f">프로그램 이름</label><input class="inp" data-cf="name" data-id="' + c.id + '" value="' + esc(c.name) + '"></div>'
       + '<div><label class="f">기록 영역 ' + (c.area ? '' : '<b class="st-bad">· 선택 필요</b>') + '</label><select class="inp" data-cf="area" data-id="' + c.id + '" data-change="rerender">' + areaOptions(c.area, true) + '</select></div>'
@@ -3944,7 +3997,7 @@ ACT.saveUpload = function () {
   confirmBox(msg, '저장', sum.remove > 0).then(function (ok) {
     if (!ok) return;
     call('saveUpload', { items: items }).then(function (r) {
-      infoBox('저장 완료', '<p>' + (r.programs ? '새 활동 <b>' + r.programs + '</b>개 · ' : '') + '새로 추가 <b>' + r.inserted + '</b>명 · 내용 변경 <b>' + r.changed + '</b>명 · 변경 없음 ' + r.unchanged + '명' + (r.removed ? ' · 삭제 <b>' + r.removed + '</b>명' : '') + (r.skipped ? ' · 권한 밖 제외 ' + r.skipped + '건' : '') + '</p><p class="small muted">학생들은 로그인하면 바로 확인할 수 있고, 내용이 바뀐 활동에는 "다시 확인해 주세요" 표시가 붙습니다.</p>');
+      infoBox('저장 완료', ((r.commonSkipped || []).length ? '<div class="note warn" style="margin-bottom:8px">공통 활동 내용에 학생 학번이 들어 있어 공통 내용은 넣지 않았어요: <b>' + r.commonSkipped.map(esc).join(', ') + '</b></div>' : '') + '<p>' + (r.programs ? '새 활동 <b>' + r.programs + '</b>개 · ' : '') + '새로 추가 <b>' + r.inserted + '</b>명 · 내용 변경 <b>' + r.changed + '</b>명 · 변경 없음 ' + r.unchanged + '명' + (r.removed ? ' · 삭제 <b>' + r.removed + '</b>명' : '') + (r.skipped ? ' · 권한 밖 제외 ' + r.skipped + '건' : '') + '</p><p class="small muted">학생들은 로그인하면 바로 확인할 수 있고, 내용이 바뀐 활동에는 "다시 확인해 주세요" 표시가 붙습니다.</p>');
       U.cands = U.cands.filter(function (c) { return !c.include; });
       U.parts = {};
       call('rosterForMatch').then(function (rr) { U.roster = rr; render(); });
@@ -4058,6 +4111,7 @@ function viewBpEditor() {
   var meta = [AK.gradesLabel(p.grades), p.date, p.teacher].filter(Boolean).join(' · ');
   var html = back + '<div class="card" style="margin-bottom:12px"><div class="row"><h2 style="margin:0">' + esc(p.name) + '</h2>' + areaBadge(p.area) + '<span class="muted small">' + esc(meta) + '</span>'
     + '<span class="right muted small">' + (d.scope ? esc(d.scope.grade + '학년 ' + d.scope.cls + '반 ') : '') + '학생 ' + recs.length + '명</span></div>'
+    + (p.commonWarn ? '<div class="note warn" style="margin-top:10px">⚠ 공통 활동 내용에 학생(' + esc(p.commonWarn) + ')의 학번이 들어 있어, 학생 화면에는 보이지 않게 막았어요. [프로그램] 탭에서 이 활동의 [수정]을 눌러 고쳐 주세요.</div>' : '')
     + (p.common ? '<div class="note" style="margin-top:10px"><b>공통 활동 내용</b> <span class="xs">(참여 학생 모두에게 함께 보여요 · [프로그램] 탭의 [수정]에서 바꿀 수 있어요)</span><div style="white-space:pre-wrap;margin-top:4px">' + esc(p.common) + '</div></div>' : '')
     + '</div>';
   if (!recs.length) return html + '<div class="card empty">' + (d.scope ? '우리 반 학생 중 이 활동에 올라간 학생이 없습니다.' : '이 활동에 올라간 학생이 없습니다.') + '</div>';
