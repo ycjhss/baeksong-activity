@@ -98,6 +98,15 @@ textarea.inp{resize:vertical;min-height:84px;line-height:1.6}
 .tog.on-issue{background:var(--warnSoft);border-color:#f0c784;color:var(--warn);font-weight:700}
 .tog.on-star{background:#fff7d6;border-color:#f2d36b;color:#8a6100;font-weight:700}
 .act .notebox{margin-top:8px}
+.act .parts-hd{margin-top:10px;font-size:13px;color:#8a6100;background:#fffaf0;border:1px dashed #f2d36b;border-radius:8px;padding:6px 10px;gap:6px}
+.act .part{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px;background:#fff}
+.act .part.on{border-color:#f2d36b;background:#fffbea}
+.act .part .pl{font-weight:700;color:var(--pri)}
+.act .part .pc{font-size:12.5px;color:var(--sub);margin-top:4px}
+.act .part .pt{margin-top:6px;font-size:14px}
+.side-part{border-left:3px solid var(--line);padding:3px 0 3px 8px;margin-top:6px}
+.side-part.on{border-left-color:#f2d36b;background:#fffbea}
+.side-part.off{opacity:.55}
 /* 기재안 */
 .draft{margin-bottom:16px}
 .draft .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
@@ -234,6 +243,148 @@ var AK = (function () {
     while (x < N) push('-', A[x++]);
     while (y < M) push('+', B[y++]);
     return out;
+  }
+
+  // ── 교시(차시) 구분: 학생별 내용·공통 내용 속 "[5교시] …" 표시 ── (서버 Code.gs의 partLabels_·splitParts_ 등과 같은 규칙)
+  var PART_MAX = 6;
+  var PART_TOKEN = /(\d{1,2}|[①-⑩])\s*(교시|차시|회차|세션)/;
+  function partKey(s) { return str(s).replace(/\s/g, ''); }
+  function partLabels(v) {
+    var arr;
+    if (Array.isArray(v)) arr = v;
+    else {
+      arr = [];
+      var cur = '', depth = 0;
+      Array.from(str(v)).forEach(function (ch) {
+        if ('(（'.indexOf(ch) >= 0) depth++;
+        else if (')）'.indexOf(ch) >= 0) depth = Math.max(0, depth - 1);
+        if (!depth && '|,，、\n'.indexOf(ch) >= 0) { arr.push(cur); cur = ''; return; }
+        cur += ch;
+      });
+      arr.push(cur);
+    }
+    var out = [];
+    arr.forEach(function (x) {
+      var t = str(x).replace(/[\[\]【】|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (t && !out.some(function (y) { return partKey(y) === partKey(t); })) out.push(t);
+    });
+    return out.slice(0, PART_MAX);
+  }
+  var MARK_SRC = '[\\[【]([^\\[\\]【】\\n]{1,60})[\\]】]';
+  function splitParts(text, labels) {
+    var t = str(text), res = { pre: t.trim(), parts: [] };
+    if (!labels || !labels.length || !t) return res;
+    var key = {};
+    labels.forEach(function (l) { key[partKey(l)] = l; });
+    var re = new RegExp(MARK_SRC, 'g'), hits = [], m;
+    while ((m = re.exec(t))) { var lab = key[partKey(m[1])]; if (lab) hits.push({ lab: lab, s: m.index, e: m.index + m[0].length }); }
+    if (!hits.length) return res;
+    res.pre = t.slice(0, hits[0].s).trim();
+    var got = {};
+    hits.forEach(function (h, i) {
+      var body = t.slice(h.e, i + 1 < hits.length ? hits[i + 1].s : t.length).trim();
+      if (body) got[h.lab] = got[h.lab] ? got[h.lab] + '\n' + body : body;
+    });
+    res.parts = labels.filter(function (l) { return got[l]; }).map(function (l) { return { label: l, text: got[l] }; });
+    return res;
+  }
+  function joinParts(pre, parts) {
+    var lines = [];
+    if (str(pre).trim()) lines.push(str(pre).trim());
+    (parts || []).forEach(function (p) { var x = str(p.text).trim(); if (x) lines.push('[' + p.label + '] ' + x); });
+    return lines.join('\n');
+  }
+  // 다시 올린 내용 합치기: 새 내용에 있는 교시만 바꾸고 없는 교시는 그대로 둠
+  function mergeParts(oldText, newText, labels) {
+    var nt = str(newText).trim(), b = splitParts(nt, labels);
+    if (!b.parts.length) return nt;
+    var a = splitParts(oldText, labels);
+    if (!a.parts.length) return nt;
+    var find = function (arr, l) { return arr.filter(function (p) { return p.label === l; })[0]; };
+    return joinParts(b.pre || a.pre, labels.map(function (l) { return find(b.parts, l) || find(a.parts, l) || null; }).filter(Boolean));
+  }
+  // 학생이 고른 교시의 글. 교시로 나뉘지 않은 글이면 null
+  function chosenText(content, labels, pick) {
+    var sp = splitParts(content, labels);
+    if (!sp.parts.length) return null;
+    var keys = (pick || []).map(partKey);
+    var ch = sp.parts.filter(function (p) { return keys.indexOf(partKey(p.label)) >= 0; });
+    if (!ch.length) return '';
+    return [sp.pre].concat(ch.map(function (p) { return p.text; })).filter(Boolean).join(' ');
+  }
+  // 이미 있는 교시 이름에 맞춤(교시 번호가 같으면 같은 교시) → { 이름 key: 있는 이름 }
+  function partToken(l) { var m = str(l).match(PART_TOKEN); return m ? m[1] + m[2] : ''; }
+  function partAlias(inc, cur) {
+    var map = {};
+    (inc || []).forEach(function (l) {
+      if ((cur || []).some(function (c) { return partKey(c) === partKey(l); })) return;
+      var tk = partToken(l), hit = tk ? (cur || []).filter(function (c) { return partToken(c) === tk; }) : [];
+      if (hit.length === 1) map[partKey(l)] = hit[0];
+    });
+    return map;
+  }
+  function renameMarks(text, map) {
+    return str(text).replace(new RegExp(MARK_SRC, 'g'), function (m0, inner) { var l = map[partKey(inner)]; return l ? '[' + l + ']' : m0; });
+  }
+  // [교시] 표시 지우기(keepName이면 "5교시: …"로)
+  function unmark(text, labels, keepName) {
+    var key = {};
+    (labels || []).forEach(function (l) { key[partKey(l)] = l; });
+    return str(text).replace(new RegExp(MARK_SRC + '[ \\t]*', 'g'), function (m0, inner) { var l = key[partKey(inner)]; return l ? (keepName ? l + ': ' : '') : m0; }).replace(/[ \t]+\n/g, '\n').trim();
+  }
+  function partNum(l) { var m = str(l).match(PART_TOKEN) || str(l).match(/^\s*(\d{1,2})/); return m ? parseInt(String(m[1]).replace(/[①-⑩]/, function (c) { return String(c.charCodeAt(0) - 0x245F); }), 10) : null; }
+  function sortParts(labels) {
+    if (labels.length < 2 || labels.some(function (l) { return partNum(l) == null; })) return labels;
+    return labels.map(function (l, i) { return { l: l, i: i, n: partNum(l) }; }).sort(function (a, b) { return (a.n - b.n) || (a.i - b.i); }).map(function (x) { return x.l; });
+  }
+  // 머리글의 교시 이름: "5교시 활동 내용" → "5교시", "5교시(인공지능 강연)" → 그대로
+  var PART_GENERIC = '(활동\\s*내용|활동|내용|특기\\s*사항|세부\\s*(내용|사항)|기록|입력|작성|사항)';
+  function partOfHeader(label) {
+    var t = normCell(label);
+    if (!PART_TOKEN.test(t) && !/^(오전|오후)/.test(t)) return '';
+    var s = t.replace(new RegExp('(교시|차시|회차|세션)\\s*' + PART_GENERIC + '(?=\\s*[(（:：\\-–]|$)'), '$1');
+    for (var k = 0; k < 2; k++) s = s.replace(new RegExp('[\\s:：\\-–·]*' + PART_GENERIC + '\\s*$'), '').replace(new RegExp('^' + PART_GENERIC + '[\\s:：\\-–·]*'), '');
+    s = s.replace(/^[(（\[【]\s*([^)）\]】]*)\s*[)）\]】]$/, '$1').replace(/^[\s:：\-–·,]+|[\s:：\-–·,]+$/g, '');
+    return partLabels([s || t])[0] || '';
+  }
+  // 교시 칸의 값: "5" → "5교시"(머리글이 차시면 "5차시")
+  function partValue(v, head) {
+    var t = normCell(v);
+    if (!t) return '';
+    if (/^\d{1,2}$/.test(t)) t += (str(head).match(/교시|차시|회차|세션/) || ['교시'])[0];
+    return partLabels([t])[0] || '';
+  }
+  // 탭·파일 이름에서 교시 찾기: 짧은 탭 이름은 통째로("5교시(강연)"), 아니면 "5교시"만
+  function partFromName(s, whole) {
+    var t = normCell(str(s).replace(/\.(xlsx?|xlsm|csv|tsv|txt|docx?|hwpx?|pdf)$/i, '').replace(/_/g, ' '));
+    var m = t.match(PART_TOKEN);
+    if (!m) return '';
+    if (whole && t.length <= 20) return partOfHeader(t) || '';
+    return m[0].replace(/\s/g, '');
+  }
+  // 활동 이름에서 교시 빼기: "진로 특강 - 5교시" → "진로 특강"
+  function stripPart(name) {
+    return normCell(str(name).replace(/[\s\-–·_:(（\[]*(\d{1,2}|[①-⑩])\s*(교시|차시|회차|세션)(\s*(활동|내용|자료|결과))?[)）\]]?/g, ' ')).replace(/[\s\-–·_:,]+$/, '').trim();
+  }
+  // 공통 안내문에서 "5교시: …", "(5교시) …" 줄을 "[5교시] …"로. 표시 없는 줄은 앞에, 교시 줄은 교시 순서로
+  function markCommon(text, labels) {
+    var t = str(text);
+    if (!t || !labels || !labels.length || splitParts(t, labels).parts.length) return t;
+    var gen = [], marked = {};
+    t.split('\n').forEach(function (line) {
+      for (var k = 0; k < labels.length; k++) {
+        var keys = [partKey(labels[k])], tk = labels[k].match(PART_TOKEN);
+        if (tk && keys.indexOf(partKey(tk[0])) < 0) keys.push(partKey(tk[0]));
+        for (var j = 0; j < keys.length; j++) {
+          var pat = Array.from(keys[j]).map(function (ch) { return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('\\s*');
+          var m = line.match(new RegExp('^\\s*[\\[(【（<]?\\s*' + pat + '\\s*[\\])】）>]?\\s*[:：\\-–·.)]?\\s*(.+)$'));
+          if (m && m[1].trim()) { (marked[labels[k]] = marked[labels[k]] || []).push(m[1].trim()); return; }
+        }
+      }
+      if (line.trim()) gen.push(line.trim());
+    });
+    if (!Object.keys(marked).length) return t;
+    return gen.concat(labels.filter(function (l) { return marked[l]; }).map(function (l) { return '[' + l + '] ' + marked[l].join(' '); })).join('\n');
   }
 
   // ── 날짜 정규화(명렬표) ──
@@ -487,6 +638,8 @@ var AK = (function () {
     if (/^학년$/.test(t)) return 'grade';
     if (/^(반|학급|학반)$/.test(t)) return 'cls';
     if (/^(번호|출석번호|번)$/.test(t)) return 'num';
+    if (/^(교시|차시|회차|세션|시간대|수업교시|교시구분|차시구분|교시\/차시|차시\/교시)$/.test(t)) return 'part';
+    if ((PART_TOKEN.test(t) || /^(오전|오후)(활동|내용|$)/.test(t)) && !/(일자|날짜|일시|기간|시수|서명|확인|출결)/.test(t)) return 'content';
     if (/(프로그램|행사명|활동명|강좌명?|동아리명|부서명?|과정명|프로젝트명|대회명|캠프명|교육명)/.test(t)) return 'program';
     if (/(일자|날짜|일시|기간|활동일|시기)/.test(t)) return 'date';
     if (/(서명|확인란|연락처|전화|생년월일|성별|이메일|출결|시수|시간$)/.test(t) || /^(byte|bytes|바이트|글자수|자수|글자|자|문자수)(\(.*\))?$/i.test(t)) return 'ignore';
@@ -905,26 +1058,38 @@ var AK = (function () {
     return out;
   }
 
-  function contentFrom(cells, roles, labels, contentCols, idCells) {
-    var parts = [];
+  // pt: 표 정보(교시별 칸 partOf·교시 칸 partCol·교시로 나누지 않기 partOff)
+  function contentFrom(cells, roles, labels, contentCols, idCells, pt) {
+    var parts = [], marks = [], body;
+    var partOf = pt && !pt.partOff ? pt.partOf : null;
+    var pcol = pt && pt.partCol >= 0 ? pt.partCol : -1;
     if (contentCols && contentCols.length) {
-      var multi = contentCols.filter(function (i) { return normCell(cells[i]); }).length > 1;
+      var gen = contentCols.filter(function (i) { return !(partOf && partOf[i]); });
+      var multi = gen.filter(function (i) { return normCell(cells[i]); }).length > 1;
       contentCols.forEach(function (i) {
         var v = normCell(cells[i]);
         if (!v || (idCells && idCells[i])) return;
+        if (partOf && partOf[i]) { marks.push('[' + partOf[i] + '] ' + v); return; }
         parts.push(multi && labels && labels[i] ? labels[i].replace(/\s+/g, '') + ': ' + v : v);
       });
-      return parts.join('\n');
+      body = parts.join('\n');
+    } else {
+      cells.forEach(function (c, i) {
+        var v = normCell(c);
+        if (!v || (idCells && idCells[i])) return;
+        var r = roles ? roles[i] : '';
+        if (r === 'seq' || r === 'ignore' || r === 'check' || r === 'school' || r === 'program' || r === 'date' || r === 'sid' || r === 'name' || r === 'grade' || r === 'cls' || r === 'num' || r === 'gcn' || r === 'part') return;
+        if (/^\d{1,3}$/.test(v) && !roles) return;
+        parts.push(v);
+      });
+      body = parts.join(' ');
     }
-    cells.forEach(function (c, i) {
-      var v = normCell(c);
-      if (!v || (idCells && idCells[i])) return;
-      var r = roles ? roles[i] : '';
-      if (r === 'seq' || r === 'ignore' || r === 'check' || r === 'school' || r === 'program' || r === 'date' || r === 'sid' || r === 'name' || r === 'grade' || r === 'cls' || r === 'num' || r === 'gcn') return;
-      if (/^\d{1,3}$/.test(v) && !roles) return;
-      parts.push(v);
-    });
-    return parts.join(' ');
+    // 교시 칸(학생 한 명이 교시마다 한 줄)
+    if (pcol >= 0 && body) {
+      var pv = partValue(cells[pcol], labels && labels[pcol]);
+      if (pv) body = pt.partOff ? pv + ': ' + body : '[' + pv + '] ' + body;
+    }
+    return [body].concat(marks).filter(Boolean).join('\n');
   }
 
   function cleanTitle(s) {
@@ -998,7 +1163,18 @@ var AK = (function () {
           });
           header.roles.forEach(function (r, i) { if (r === 'content') contentCols.push(i); });
         }
-        var tinfo = header ? { id: ui + '-' + bi, labels: header.labels, roles: header.roles, contentCols: contentCols } : null;
+        // 교시: 교시가 적힌 내용 칸이 둘 이상이면 교시별 칸(partOf), 하나뿐이면 그 교시 이름을 후보로(partHead)
+        var partOf = null, partHead = '';
+        if (header) {
+          var pcs = contentCols.filter(function (i) { return partOfHeader(header.labels[i]); });
+          if (pcs.length >= 2) {
+            partOf = {};
+            pcs.forEach(function (i) { partOf[i] = partOfHeader(header.labels[i]); });
+            var pks = pcs.map(function (i) { return partKey(partOf[i]); });
+            if (pks.some(function (k, j) { return pks.indexOf(k) !== j; })) partOf = null;
+          } else if (pcs.length === 1) partHead = partOfHeader(header.labels[pcs[0]]);
+        }
+        var tinfo = header ? { id: ui + '-' + bi, labels: header.labels, roles: header.roles, contentCols: contentCols, partOf: partOf, partCol: header.roles.indexOf('part'), partHead: partHead, partOff: false } : null;
         if (tinfo) tables.push(tinfo);
         var layout = blockLayout(roles);
         var progCol = roles ? roles.indexOf('program') : -1;
@@ -1099,6 +1275,19 @@ var AK = (function () {
           row.include = row.status === 'ok' && !!row.sid;
           c.rows.push(row);
         });
+        // 교시: 교시별 칸·교시 칸이 있으면 교시 목록(parts), 탭·제목·파일 이름이나 칸 하나에 교시가 적혀 있으면 후보(partHint)
+        var strong = [], hint = '';
+        tables.forEach(function (t) {
+          if (!c.rows.some(function (r) { return r.table === t; })) return;
+          if (t.partOf) t.contentCols.forEach(function (i) { if (t.partOf[i]) strong.push(t.partOf[i]); });
+          if (t.partCol >= 0) c.rows.forEach(function (r) { if (r.table === t) r.cellsList.forEach(function (x) { var v = partValue(x.cells[t.partCol], t.labels[t.partCol]); if (v) strong.push(v); }); });
+          if (!t.partOf && t.partHead) hint = hint || t.partHead;
+        });
+        c.parts = sortParts(partLabels(strong));
+        c.partHint = c.parts.length ? '' : (partFromName(unit.label, true) || hint || partFromName(title, false) || partFromName(doc.fileName, false));
+        c.partOn = false; c.partsOff = false; c.pickOne = false;
+        if (c.partHint) { var nm2 = stripPart(c.name); if (nm2.length >= 2) c.name = nm2; }
+        if (c.common && c.parts.length) c.common = markCommon(c.common, c.parts);
         cands.push(c);
       });
     });
@@ -1118,10 +1307,13 @@ var AK = (function () {
   }
   function rowContent(row) {
     var t = row.table;
-    return row.cellsList.map(function (x, k) {
-      var c = contentFrom(x.cells, t ? t.roles : null, t ? t.labels : null, t ? t.contentCols : null, x.idCells);
+    var out = row.cellsList.map(function (x, k) {
+      var c = contentFrom(x.cells, t ? t.roles : null, t ? t.labels : null, t ? t.contentCols : null, x.idCells, t);
       return (!t && k === 0) ? stripIdentity(c, row.strip) : c;
     }).filter(Boolean).join('\n');
+    // 탭·파일 하나가 한 교시인 자료: 맨 앞에 [교시] 표시
+    if (row.partLabel && out && !splitParts(out, [row.partLabel]).parts.length) out = '[' + row.partLabel + '] ' + out;
+    return out;
   }
 
   // 같은 학생이 여러 줄에 있으면 내용 합치기
@@ -1251,6 +1443,8 @@ var AK = (function () {
     buildIndex: buildIndex, headerRole: headerRole, detectHeader: detectHeader, suggestArea: suggestArea,
     fixOoxml: fixOoxml, schoolMatch: schoolMatch, rowSchool: rowSchool, nameLike: nameLike, xlsxFromParts: xlsxFromParts, findStudent: findStudent, personsFrom: personsFrom, multiStudents: multiStudents, blockLayout: blockLayout, searchStudents: searchStudents, contentFrom: contentFrom, stripIdentity: stripIdentity, analyze: analyze, rowContent: rowContent, mergeRecords: mergeRecords,
     cleanTitle: cleanTitle, sidParts: sidParts, canonSid: canonSid, lookupSid: lookupSid, findDate: findDate, findTeacher: findTeacher, parseRoster: parseRoster,
+    partKey: partKey, partLabels: partLabels, splitParts: splitParts, partAlias: partAlias, renameMarks: renameMarks, joinParts: joinParts, mergeParts: mergeParts, chosenText: chosenText, unmark: unmark, sortParts: sortParts,
+    partOfHeader: partOfHeader, partValue: partValue, partFromName: partFromName, markCommon: markCommon, stripPart: stripPart,
   };
 })();
 /*PURE-END*/
@@ -1677,6 +1871,8 @@ function studentActs(d, c) {
   var html = '';
   if (S.settings.studentNotice) html += '<div class="note" style="margin-bottom:12px">📌 ' + nl2br(S.settings.studentNotice) + '</div>';
   var recheck = acts.filter(function (a) { return a.changedAt && !a.check; }).length;
+  var needPick = acts.filter(function (a) { var mp = actParts(a); return mp && !mp.picked.length; }).length;
+  if (needPick) html += '<div class="note" style="margin-bottom:12px">🕐 교시마다 한 활동이 다른 활동이 <b>' + needPick + '개</b> 있어요. 아래에서 <b>생기부에 넣고 싶은 교시</b>를 골라 주세요.</div>';
   if (recheck) html += '<div class="note warn" style="margin-bottom:12px">🔄 선생님이 내용을 고친 활동이 <b>' + recheck + '개</b> 있어요. 아래에서 <b>"내용이 수정됐어요"</b> 표시가 붙은 활동을 다시 확인해 주세요.</div>';
   html += '<div class="sumbar"><div class="sum"><div class="k">등록된 활동</div><div class="v">' + c.total + '</div></div>'
     + '<div class="sum"><div class="k">✓ 확인 완료</div><div class="v" style="color:var(--ok)">' + c.ok + ' <span class="small muted">/ ' + c.total + '</span></div></div>'
@@ -1735,18 +1931,44 @@ function recHistToggle(a, forStudent) {
     + (open ? '<div style="margin-top:8px">' + recHistoryHtml(h, forStudent) + '</div>' : '') + '</div>';
 }
 ACT.recHist = function (el) { var k = 'rh_' + el.dataset.id; S.form[k] = !S.form[k]; render(); };
+// 교시마다 내용이 다른 활동: 학생 기록·공통 내용을 교시별로 나눔(교시로 나뉜 글이 아니면 null)
+function actParts(a) {
+  if (!a || !a.parts || !a.parts.length) return null;
+  var sp = AK.splitParts(a.content, a.parts);
+  if (!sp.parts.length) return null;
+  var cs = AK.splitParts(a.common || '', a.parts), cm = {};
+  cs.parts.forEach(function (p) { cm[p.label] = p.text; });
+  var keys = (a.pick || []).map(AK.partKey);
+  var parts = sp.parts.map(function (p) { return { label: p.label, text: p.text, common: cm[p.label] || '', on: keys.indexOf(AK.partKey(p.label)) >= 0 }; });
+  return { pre: sp.pre, commonPre: cs.parts.length ? cs.pre : (a.common || ''), parts: parts, picked: parts.filter(function (p) { return p.on; }).map(function (p) { return p.label; }) };
+}
+function actPartsHtml(a, mp) {
+  var rule = a.pickOne ? '하나만 고를 수 있어요' : mp.parts.length > 1 ? '하나만 골라도, 모두 골라도 돼요' : '넣고 싶으면 골라 주세요';
+  return (mp.commonPre ? '<div class="common"><span class="xs muted">함께한 활동 안내</span><br>' + nl2br(mp.commonPre) + '</div>' : '')
+    + '<div class="parts-hd row">🕐 <span><b>교시마다 한 활동이 달라요.</b> 생기부에 넣고 싶은 교시를 골라 주세요 <span class="xs">(' + rule + ')</span></span>'
+    + '<span class="right small">' + (mp.picked.length ? '<b>★ ' + esc(mp.picked.join(' · ')) + '</b>' : '아직 고르지 않았어요') + '</span></div>'
+    + (mp.pre ? '<div class="mine"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(mp.pre) + '</div>' : '')
+    + mp.parts.map(function (p) {
+      return '<div class="part' + (p.on ? ' on' : '') + '"><div class="row"><span class="pl">' + esc(p.label) + '</span>'
+        + '<button class="tog right' + (p.on ? ' on-star' : '') + '" data-act="stuPick" data-id="' + esc(a.recId) + '" data-v="' + esc(p.label) + '">' + (p.on ? '★ 넣을래요' : '☆ 이 교시 넣기') + '</button></div>'
+        + (p.common ? '<div class="pc">이 시간 안내: ' + nl2br(p.common) + '</div>' : '')
+        + '<div class="pt"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(p.text) + '</div></div>';
+    }).join('');
+}
 function actCard(a) {
   var noteKey = 'note_' + a.recId;
   var showNote = a.check === 'issue' || a.note || S.form['open_' + a.recId];
   var changed = a.changedAt && !a.check;
+  var mp = actParts(a);
   return '<div class="act ' + esc(a.check) + '"' + (changed ? ' style="border-left-color:var(--warn)"' : '') + '><div class="row"><span class="t">' + esc(a.programName) + '</span><span class="m">' + esc([a.date, a.teacher ? '담당 ' + a.teacher : ''].filter(Boolean).join(' · ')) + '</span>'
     + (changed ? '<span class="badge warn right">🔄 ' + (recCounts(a.history).edits ? recCounts(a.history).edits + '차 ' : '') + '수정됐어요 · 다시 확인해 주세요</span>' : '') + '</div>'
-    + (a.common ? '<div class="common"><span class="xs muted">함께한 활동 안내</span><br>' + nl2br(a.common) + '</div>' : '')
-    + (a.content ? '<div class="mine"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(a.content) + '</div>' : '')
+    + (mp ? actPartsHtml(a, mp)
+      : (a.common ? '<div class="common"><span class="xs muted">함께한 활동 안내</span><br>' + nl2br(a.common) + '</div>' : '')
+      + (a.content ? '<div class="mine"><b class="small" style="color:var(--pri)">나의 활동</b><br>' + nl2br(a.content) + '</div>' : ''))
     + (a.reply ? '<div class="small" style="margin-top:8px;background:var(--priSoft);border-radius:8px;padding:6px 10px">💬 <b>선생님 답변</b> <span class="xs muted">' + esc(fmtDT(a.replyAt)) + '</span><br>' + nl2br(a.reply) + '</div>' : '')
     + '<div class="acts"><button class="tog ' + (a.check === 'ok' ? 'on-ok' : '') + '" data-act="stuCheck" data-id="' + esc(a.recId) + '" data-v="ok">✓ 맞아요</button>'
     + '<button class="tog ' + (a.check === 'issue' ? 'on-issue' : '') + '" data-act="stuCheck" data-id="' + esc(a.recId) + '" data-v="issue">✎ 내용이 달라요</button>'
-    + '<button class="tog ' + (a.select ? 'on-star' : '') + '" data-act="stuSelect" data-id="' + esc(a.recId) + '">' + (a.select ? '★ 기재 희망' : '☆ 기재 희망') + '</button>'
+    + (mp ? '' : '<button class="tog ' + (a.select ? 'on-star' : '') + '" data-act="stuSelect" data-id="' + esc(a.recId) + '">' + (a.select ? '★ 기재 희망' : '☆ 기재 희망') + '</button>')
     + (!showNote ? '<button class="tog" data-act="openNote" data-id="' + esc(a.recId) + '">💬 메모</button>' : '') + '</div>'
     + (showNote ? '<div class="notebox"><textarea class="inp" style="min-height:60px" placeholder="달라진 점, 빠진 내용, 강조하고 싶은 점 등을 적어 주세요" data-bind="' + noteKey + '">' + esc(fv(noteKey, a.note)) + '</textarea><div class="row" style="margin-top:6px"><span class="muted xs">' + (a.note ? '저장된 메모가 있어요' : '') + '</span><button class="btn sm right" data-act="saveNote" data-id="' + esc(a.recId) + '">메모 저장</button></div></div>' : '')
     + recHistToggle(a, true)
@@ -1784,16 +2006,20 @@ ACT.schoolFilter = function (el) { S.schoolFilter = el.dataset.v; render(); };
 ACT.joinReport = function (el) {
   var p = (S.home.catalog || []).filter(function (x) { return x.programId === el.dataset.id; })[0];
   if (!p) return;
+  var parts = p.parts || [];
   openModal({
     title: '참여했어요 — ' + p.name,
     body: '<div class="stack"><div class="row">' + areaBadge(p.area) + '<b>' + esc(p.name) + '</b></div>'
       + '<div><label class="f">날짜 / 기간 (알면)</label><input class="inp" name="date" value="' + esc(p.date || '') + '"></div>'
-      + '<div><label class="f">내가 한 활동 *</label><textarea class="inp" name="content" placeholder="언제, 어떤 역할로, 무엇을 했는지 사실 위주로 적어 주세요."></textarea></div>'
+      + (parts.length ? '<div class="note small">🕐 이 활동은 교시마다 한 활동이 달라요. <b>참여한 교시에만</b> 적어 주세요.</div>'
+        + parts.map(function (l, i) { return '<div><label class="f">' + esc(l) + '에 한 활동</label><textarea class="inp" name="part' + i + '" placeholder="이 교시에 어떤 역할로, 무엇을 했는지 사실 위주로 적어 주세요." style="min-height:60px"></textarea></div>'; }).join('')
+        : '<div><label class="f">내가 한 활동 *</label><textarea class="inp" name="content" placeholder="언제, 어떤 역할로, 무엇을 했는지 사실 위주로 적어 주세요."></textarea></div>')
       + '<div class="hint">담임선생님이 담당 선생님 명단 등으로 확인한 뒤 반영해요.</div></div>',
     buttons: [{ label: '취소', value: null }, { label: '알리기', value: true, primary: true }],
     onOk: function (f) {
-      if (!f.content.trim()) return '내가 한 활동을 적어 주세요.';
-      return call('studentReport', { programId: p.programId, date: f.date, content: f.content }).then(function () { toast('담임선생님께 알렸어요.', 'ok'); ACT.reloadHome(); });
+      var content = parts.length ? AK.joinParts('', parts.map(function (l, i) { return { label: l, text: f['part' + i] || '' }; })) : f.content;
+      if (!String(content || '').trim()) return parts.length ? '참여한 교시에 한 활동을 적어 주세요.' : '내가 한 활동을 적어 주세요.';
+      return call('studentReport', { programId: p.programId, date: f.date, content: content }).then(function () { toast('담임선생님께 알렸어요.', 'ok'); ACT.reloadHome(); });
     },
   });
 };
@@ -1813,6 +2039,19 @@ ACT.stuSelect = function (el) {
   var a = findAct(el.dataset.id); if (!a) return;
   var prev = a.select; a.select = !a.select; render();
   call('studentUpdateRecord', { recId: a.recId, select: a.select }).catch(function (e) { a.select = prev; render(); fail(e); });
+};
+// 교시 고르기: 하나만이면 바꿔 고르기, 아니면 켜고 끄기. 고른 교시가 있으면 기재 희망
+ACT.stuPick = function (el) {
+  var a = findAct(el.dataset.id), mp = actParts(a);
+  if (!a || !mp) return;
+  var lab = el.dataset.v, k = AK.partKey(lab);
+  var cur = mp.picked, has = cur.some(function (x) { return AK.partKey(x) === k; });
+  var next = has ? cur.filter(function (x) { return AK.partKey(x) !== k; }) : (a.pickOne ? [lab] : cur.concat([lab]));
+  next = mp.parts.map(function (p) { return p.label; }).filter(function (l) { return next.some(function (x) { return AK.partKey(x) === AK.partKey(l); }); });
+  var prev = { pick: a.pick, select: a.select };
+  a.pick = next; a.select = next.length > 0; render();
+  if (a.pickOne && !has && cur.length) toast('이 활동은 하나만 고를 수 있어서 ' + lab + '(으)로 바꿨어요.');
+  call('studentUpdateRecord', { recId: a.recId, pick: next }).catch(function (e) { a.pick = prev.pick; a.select = prev.select; render(); fail(e); });
 };
 ACT.saveNote = function (el) {
   var a = findAct(el.dataset.id); if (!a) return;
@@ -2258,14 +2497,25 @@ function viewDetail() {
 }
 function addActBtn() { return '<button class="btn sm" data-act="addRecord" style="margin-top:4px">+ 활동 직접 추가</button>'; }
 function sideAct(x) {
-  var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">' + (recCounts(x.history).edits ? recCounts(x.history).edits + '차 ' : '내용 ') + '수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
+  var mp = actParts(x);
+  var star = mp ? (mp.picked.length ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ ' + esc(mp.picked.join(' · ')) + '</span>' : '<span class="badge warn">교시 안 고름</span>') : (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
+  var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">' + (recCounts(x.history).edits ? recCounts(x.history).edits + '차 ' : '내용 ') + '수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + star;
   return '<div class="side-act"><div class="row">' + (areaOf(x.area).draft ? '' : areaBadge(x.area)) + '<span class="t">' + esc(x.programName) + '</span><span class="muted xs">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</span><span class="right row" style="gap:4px">' + flags + '</span></div>'
     + (x.common ? '<div class="small" style="margin-top:6px;background:var(--soft);border-radius:8px;padding:6px 10px;white-space:pre-wrap;color:#344054"><span class="xs muted">공통 활동 내용 · 이 활동 참여 학생 모두에게 보여요</span><br>' + esc(x.common) + '</div>' + (x.commonWarn ? '<div class="note warn small" style="margin-top:6px">⚠ 이 공통 활동 내용에 학생(' + esc(x.commonWarn) + ')의 학번이 들어 있어, 학생 화면에는 보이지 않게 막았어요. [프로그램] 탭에서 이 활동의 [수정]을 눌러 고쳐 주세요.</div>' : '') : '')
-    + (x.content ? '<div style="margin-top:4px;white-space:pre-wrap">' + esc(x.content) + '</div>' : '')
+    + (mp ? sidePartsHtml(mp) : x.content ? '<div style="margin-top:4px;white-space:pre-wrap">' + esc(x.content) + '</div>' : '')
     + (x.note ? '<div class="small" style="margin-top:6px;background:#fff7e8;border-radius:8px;padding:6px 8px">💬 학생 메모: ' + esc(x.note) + '</div>' : '')
     + (x.reply ? '<div class="small" style="margin-top:6px;background:var(--priSoft);border-radius:8px;padding:6px 8px">↩ 내 답변 (' + esc(fmtDT(x.replyAt)) + '): ' + esc(x.reply) + '</div>' : '')
     + recHistToggle(x, false)
     + '<div class="row" style="margin-top:6px"><span class="muted xs">' + esc(x.source ? '출처: ' + x.source : '') + '</span>' + (x.check === 'issue' ? '<button class="btn sm primary right" data-act="answerRecord" data-id="' + esc(x.recId) + '">요청 처리</button><button class="btn sm ghost" data-act="editRecord" data-id="' + esc(x.recId) + '">편집</button>' : '<button class="btn sm ghost right" data-act="editRecord" data-id="' + esc(x.recId) + '">편집</button>') + '<button class="btn sm ghost" data-act="deleteRecord" data-id="' + esc(x.recId) + '">삭제</button></div></div>';
+}
+// 교시별 내용: 학생이 고른 교시는 노란 표시, 안 고른 교시는 흐리게
+function sidePartsHtml(mp) {
+  var any = mp.picked.length > 0;
+  return (mp.pre ? '<div style="margin-top:4px;white-space:pre-wrap">' + esc(mp.pre) + '</div>' : '')
+    + mp.parts.map(function (p) {
+      return '<div class="side-part' + (p.on ? ' on' : any ? ' off' : '') + '"><b>' + esc(p.label) + '</b>' + (p.on ? ' <span class="xs" style="color:#8a6100;font-weight:700">★ 학생이 고름</span>' : '') + '<div style="white-space:pre-wrap">' + esc(p.text) + '</div></div>';
+    }).join('')
+    + (any ? '' : '<div class="xs st-warn" style="margin-top:4px">학생이 아직 생기부에 넣을 교시를 고르지 않았어요.</div>');
 }
 
 function draftEditor(st, a, x) {
@@ -2397,7 +2647,8 @@ ACT.editRecord = function (el) {
   openModal({
     title: '활동 기록 편집 — ' + x.programName,
     body: '<div class="note" style="margin-bottom:10px">내용을 바꾸면 학생이 다시 확인하도록 학생의 ✓ 표시가 풀립니다.</div><div class="stack"><div><label class="f">영역 (이 학생만 따로 지정)</label><select class="inp" name="area"><option value="">프로그램 기본 영역 따름 (' + esc(areaOf(x.area).label) + ')</option>' + activityAreas().map(function (a) { return '<option value="' + a.key + '"' + (x.areaOverride === a.key ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('') + '</select></div>'
-      + '<div><label class="f">개별 활동 내용</label><textarea class="inp" name="content" style="min-height:120px">' + esc(x.content) + '</textarea></div></div>',
+      + '<div><label class="f">개별 활동 내용</label><textarea class="inp" name="content" style="min-height:120px">' + esc(x.content) + '</textarea>'
+      + (x.parts && x.parts.length ? '<div class="hint">🕐 교시마다 내용이 다른 활동이에요. 줄 맨 앞의 ' + x.parts.map(function (l) { return '<b>[' + esc(l) + ']</b>'; }).join(' ') + ' 표시로 교시를 나눠요. 표시를 지우면 학생이 그 교시를 고를 수 없어요.</div>' : '') + '</div></div>',
     buttons: [{ label: '취소', value: null }, { label: '저장', value: true, primary: true }],
     onOk: function (f) { return call('editRecord', { recId: x.recId, content: f.content, area: f.area }).then(function () { reloadDetail(); }); },
   });
@@ -2539,8 +2790,8 @@ ACT.exportClass = function () {
   if (window.DEMO) return toast('체험판에서는 파일 내려받기가 막혀 있어요. 실제 사이트에서는 엑셀 파일로 내려받아집니다.');
   Promise.all([loadLib('xlsx'), call('exportClass', clsParam())]).then(function (r) {
     var d = r[1];
-    var a1 = [['학번', '번호', '이름', '영역', '프로그램', '일자', '담당', '공통 내용', '개별 활동 내용', '학생 확인', '기재 희망', '학생 메모']];
-    d.activities.forEach(function (x) { a1.push([x.sid, x.num, x.name, x.area, x.programName, x.date, x.teacher, x.common, x.content, x.check, x.select, x.note]); });
+    var a1 = [['학번', '번호', '이름', '영역', '프로그램', '일자', '담당', '공통 내용', '개별 활동 내용', '학생 확인', '기재 희망', '반영 교시', '반영할 내용', '학생 메모']];
+    d.activities.forEach(function (x) { a1.push([x.sid, x.num, x.name, x.area, x.programName, x.date, x.teacher, x.common, x.content, x.check, x.select, x.pick || '', x.chosen || '', x.note]); });
     var das = d.areas.filter(function (a) { return a.draft; });
     var a2 = [['학번', '번호', '이름', '진로희망', '진로희망 확인'].concat(das.reduce(function (s, a) { return s.concat([a.label, a.label + ' 상태', a.label + ' 글자수']); }, []))];
     d.drafts.forEach(function (x) { a2.push([x.sid, x.num, x.name, x._hope || '', x._hopeCheck || ''].concat(das.reduce(function (s, a) { return s.concat([x[a.key] || '', x[a.key + '_status'] || '', AK.charCount(x[a.key] || '')]); }, []))); });
@@ -2791,7 +3042,7 @@ function viewPrograms() {
   if (!list.length) return html + '<div class="card empty">해당하는 활동이 없습니다. [+ 활동 추가]로 넣을 수 있어요.</div>';
   html += '<div class="tbl-wrap"><table class="t"><thead><tr><th>활동명</th><th>대상</th><th>기록 영역</th><th>일자 · 담당</th><th class="c">참여<br><span class="xs muted">전체</span></th>' + (isAdmin() ? '' : '<th class="c">참여<br><span class="xs muted">우리 반</span></th>') + '<th>비고</th><th></th></tr></thead><tbody>'
     + list.map(function (x) {
-      return '<tr><td><b>' + esc(x.name) + '</b>' + (x.commonWarn ? '<div class="xs st-bad" style="margin-top:2px">⚠ 공통 활동 내용에 학생(' + esc(x.commonWarn) + ') 학번이 들어 있어요 · [수정]에서 고쳐 주세요</div>' : '') + (x.common ? '<div class="xs muted" style="max-width:340px;white-space:pre-wrap">' + esc(x.common.slice(0, 100)) + (x.common.length > 100 ? '…' : '') + '</div>' : '') + '</td>'
+      return '<tr><td><b>' + esc(x.name) + '</b>' + (x.parts && x.parts.length ? '<div class="xs" style="color:#8a6100;margin-top:2px">🕐 ' + esc(x.parts.join(' · ')) + ' · 학생 선택 ' + (x.pickOne ? '하나만' : '하나 이상') + '</div>' : '') + (x.commonWarn ? '<div class="xs st-bad" style="margin-top:2px">⚠ 공통 활동 내용에 학생(' + esc(x.commonWarn) + ') 학번이 들어 있어요 · [수정]에서 고쳐 주세요</div>' : '') + (x.common ? '<div class="xs muted" style="max-width:340px;white-space:pre-wrap">' + esc(x.common.slice(0, 100)) + (x.common.length > 100 ? '…' : '') + '</div>' : '') + '</td>'
         + '<td class="nowrap">' + esc(AK.gradesLabel(x.grades)) + '</td><td>' + areaBadge(x.area) + '</td><td class="small">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</td>'
         + '<td class="c">' + x.count + '</td>' + (isAdmin() ? '' : '<td class="c">' + (x.mine || '-') + '</td>') + '<td class="small muted">' + esc(x.memo || '') + '</td>'
         + '<td class="nowrap">' + ((isAdmin() ? x.count : x.mine) ? '<button class="btn sm" data-act="bpOpen" data-id="' + esc(x.programId) + '">학생별 내용</button>' : '') + '<button class="btn sm" data-act="addParticipants" data-id="' + esc(x.programId) + '">참여 학생 등록</button>'
@@ -2818,7 +3069,16 @@ function programForm(x) {
     + '<div><label class="f">기록 대상 학년</label>' + gradeChecks(x.grades) + '</div>'
     + '<div class="grid3"><div><label class="f">기록 영역 *</label><select class="inp" name="area">' + areaOptions(x.area || '', !x.area) + '</select></div><div><label class="f">일자 · 기간</label><input class="inp" name="date" value="' + esc(x.date || '') + '"></div><div><label class="f">담당교사</label><input class="inp" name="teacher" value="' + esc(x.teacher || '') + '"></div></div>'
     + '<div><label class="f">비고</label><input class="inp" name="memo" value="' + esc(x.memo || '') + '"></div>'
-    + '<div><label class="f">공통 활동 내용 (참여 학생 모두에게 함께 보임, 선택)</label><textarea class="inp" name="common">' + esc(x.common || '') + '</textarea></div></div>';
+    + partFormHtml(x)
+    + '<div><label class="f">공통 활동 내용 (참여 학생 모두에게 함께 보임, 선택)</label><textarea class="inp" name="common">' + esc(x.common || '') + '</textarea>'
+    + '<div class="hint">교시마다 안내가 다르면 줄 맨 앞에 [5교시]처럼 교시 이름을 붙여 쓰세요. 학생 화면에서 그 교시 칸 안에 보여요.</div></div></div>';
+}
+// 교시(차시) 나누기: 교시 이름과 학생 선택 방법
+function partFormHtml(x) {
+  var parts = x.parts || [];
+  return '<div class="card" style="background:#fffaf0;border-color:#f2d36b"><label class="f">🕐 교시마다 활동 내용이 다르면 교시 이름 (선택)</label><input class="inp" name="parts" value="' + esc(parts.join(', ')) + '" placeholder="예: 5교시, 6교시   또는   5교시(인공지능 강연), 6교시(진로 포트폴리오)">'
+    + '<div class="row small" style="margin-top:6px"><span>학생이 생기부에 넣을 교시 고르기:</span><label class="row"><input type="radio" name="pickRule" value=""' + (x.pickOne ? '' : ' checked') + '> 하나 이상 (모두 골라도 됨)</label><label class="row"><input type="radio" name="pickRule" value="one"' + (x.pickOne ? ' checked' : '') + '> 하나만</label></div>'
+    + '<div class="hint">쉼표로 나눠 적어요. 학생별 내용은 줄 맨 앞의 [5교시] 같은 표시로 나뉘고, 파일로 올리면 표시가 저절로 붙어요.' + (parts.length ? ' 교시 이름을 바꾸면 학생 기록의 표시와 학생이 고른 교시도 함께 바뀌어요.' : '') + '</div></div>';
 }
 ACT.addProgram = function () {
   openModal({
@@ -2826,7 +3086,7 @@ ACT.addProgram = function () {
     onOk: function (f) {
       if (!f.name.trim()) return '활동명을 입력하세요.';
       if (!f.area) return '기록 영역을 고르세요.';
-      return call('addProgram', { name: f.name, area: f.area, grades: gradesFromForm(f), date: f.date, teacher: f.teacher, memo: f.memo, common: f.common }).then(function () { toast('활동을 추가했습니다.', 'ok'); loadPrograms(); });
+      return call('addProgram', { name: f.name, area: f.area, grades: gradesFromForm(f), date: f.date, teacher: f.teacher, memo: f.memo, common: f.common, parts: AK.partLabels(f.parts).join('|'), pickRule: f.pickRule }).then(function () { toast('활동을 추가했습니다.', 'ok'); loadPrograms(); });
     },
   });
 };
@@ -2836,7 +3096,14 @@ ACT.editProgram = function (el) {
     title: '활동 수정', body: programForm(x), buttons: [{ label: '취소', value: null }, { label: '저장', value: true, primary: true }],
     onOk: function (f) {
       if (!f.name.trim()) return '활동명을 입력하세요.';
-      return call('updateProgram', { programId: x.programId, name: f.name, area: f.area, grades: gradesFromForm(f), date: f.date, teacher: f.teacher, memo: f.memo, common: f.common }).then(function () { toast('저장했습니다.', 'ok'); loadPrograms(); });
+      // 교시를 빼면(이름 바꾸기가 아니면) 한 번 더 묻기
+      var np = AK.partLabels(f.parts), op = x.parts || [];
+      var has = function (arr, l) { return arr.some(function (m) { return AK.partKey(m) === AK.partKey(l); }); };
+      var gone = op.filter(function (l, i) { return !has(np, l) && !(np[i] && !has(op, np[i])); });
+      var save = function () { return call('updateProgram', { programId: x.programId, name: f.name, area: f.area, grades: gradesFromForm(f), date: f.date, teacher: f.teacher, memo: f.memo, common: f.common, parts: np.join('|'), pickRule: f.pickRule }).then(function () { toast('저장했습니다.', 'ok'); loadPrograms(); }); };
+      if (!gone.length || !x.count) return save();
+      return confirmBox('교시 ' + gone.join(', ') + '을(를) 뺍니다.\n이 교시로 적힌 학생 기록은 지워지지 않지만, 학생이 이 교시를 고를 수 없게 되고 [' + gone[0] + '] 표시는 그냥 글로 보여요. 계속할까요?', '빼고 저장', true)
+        .then(function (ok) { return ok ? save() : '저장하지 않았어요. 교시 이름을 확인해 주세요.'; });
     },
   });
 };
@@ -3689,8 +3956,84 @@ function addDocs(docs) {
       loadPartsFor(c);
     });
   });
+  autoPartHints();
   render();
 }
+// ── 교시(차시) ──
+function candProgram(c) { return c.mode === 'old' && c.programId ? S.upload.roster.programs.filter(function (p) { return p.programId === c.programId; })[0] || null : null; }
+function candTarget(c) { return c.mode === 'old' ? (c.programId ? 'p:' + c.programId : '') : 'n:' + AK.progKey(c.name); }
+// 교시별 칸·교시 칸에서 읽은 교시(지금 내용으로 쓰는 칸 기준)
+function candStrong(c) {
+  var labs = [];
+  c.tables.forEach(function (t) {
+    if (!c.rows.some(function (r) { return r.table === t; })) return;
+    if (t.partOf) t.contentCols.forEach(function (i) { if (t.partOf[i]) labs.push(t.partOf[i]); });
+    if (t.partCol >= 0) c.rows.forEach(function (r) { if (r.table === t) r.cellsList.forEach(function (x) { var v = AK.partValue(x.cells[t.partCol], t.labels[t.partCol]); if (v) labs.push(v); }); });
+  });
+  return AK.sortParts(AK.partLabels(labs));
+}
+// 저장할 교시 이름(교시로 나누지 않기·탭 교시 켜기 반영)
+function candParts(c) {
+  var labs = c.partsOff ? [] : (c.parts || []).slice();
+  if (c.partOn && c.partHint) labs.push(c.partHint);
+  return AK.sortParts(AK.partLabels(labs));
+}
+// 탭·파일 하나가 한 교시인 자료: 같은 활동으로 가는 자료에 다른 교시가 있거나, 연결한 활동이 이미 교시로 나뉘어 있으면 교시로 나눠 저장
+function autoPartHints() {
+  var U = S.upload;
+  U.cands.forEach(function (c) {
+    if (!c.partHint || c.partManual) return;
+    var tp = candProgram(c), key = candTarget(c);
+    var on = !!(tp && tp.parts && tp.parts.length) || (!!key && U.cands.some(function (o) { return o !== c && o.partHint && AK.partKey(o.partHint) !== AK.partKey(c.partHint) && candTarget(o) === key; }));
+    if (on !== !!c.partOn) setPartOn(c, on);
+  });
+}
+function setPartOn(c, on) {
+  var lab = c.partHint;
+  c.partOn = on;
+  c.rows.forEach(function (r) {
+    r.partLabel = on ? lab : '';
+    if (on) { if (r.content && !AK.splitParts(r.content, [lab]).parts.length) r.content = '[' + lab + '] ' + r.content; }
+    else r.content = AK.unmark(r.content, [lab], false);
+  });
+  if (c.common) c.common = on ? (AK.splitParts(c.common, [lab]).parts.length ? c.common : '[' + lab + '] ' + c.common) : AK.unmark(c.common, [lab], false);
+}
+function pickRuleHtml(c, tp) {
+  if (tp && tp.parts && tp.parts.length) return '<div class="small" style="margin-top:6px">학생 선택: <b>' + (tp.pickOne ? '하나만' : '하나 이상 (모두 골라도 됨)') + '</b> <span class="xs muted">(이 활동에 정해 둔 방법 · [프로그램] 탭의 [수정]에서 바꿀 수 있어요)</span></div>';
+  return '<div class="row small" style="margin-top:6px"><span>학생이 생기부에 넣을 교시 고르기:</span><label class="row"><input type="radio" name="pr_' + c.id + '" value="" data-change="candPick" data-id="' + c.id + '"' + (c.pickOne ? '' : ' checked') + '> 하나 이상 (모두 골라도 됨)</label><label class="row"><input type="radio" name="pr_' + c.id + '" value="one" data-change="candPick" data-id="' + c.id + '"' + (c.pickOne ? ' checked' : '') + '> 하나만</label></div>';
+}
+function partBoxHtml(c) {
+  var tp = candProgram(c);
+  var al = tp && tp.parts && tp.parts.length ? AK.partAlias(candParts(c), tp.parts) : {};
+  var alTxt = Object.keys(al).map(function (k) { return '[' + esc(candParts(c).filter(function (l) { return AK.partKey(l) === k; })[0] || k) + '] → [' + esc(al[k]) + ']'; }).join(', ');
+  var have = tp && tp.parts && tp.parts.length ? '<div class="xs muted" style="margin-top:4px">이 활동은 이미 ' + tp.parts.map(function (l) { return '[' + esc(l) + ']'; }).join(' ') + '(으)로 나뉘어 있어요. 이미 저장된 학생 내용은 이 파일에 들어 있는 교시만 바뀌고, 다른 교시는 그대로 둬요.' + (alTxt ? ' 교시 번호가 같아 ' + alTxt + '(으)로 저장해요.' : '') + '</div>' : '';
+  if (c.parts && c.parts.length) {
+    if (c.partsOff) return '<div class="note" style="margin-top:8px">🕐 교시별 칸(' + esc(c.parts.join(' · ')) + ')을 교시로 나누지 않고 한 내용으로 저장해요. <button class="btn sm" data-act="candPartsOff" data-id="' + c.id + '">교시로 나누기</button></div>';
+    return '<div class="note" style="margin-top:8px;background:#fffaf0;border-color:#f2d36b">🕐 <b>교시마다 내용이 다른 자료</b>예요: ' + c.parts.map(function (l) { return '<b>[' + esc(l) + ']</b>'; }).join(' ') + ' — 학생이 생기부에 넣을 교시를 고르게 돼요.'
+      + pickRuleHtml(c, tp) + have
+      + '<div class="row small" style="margin-top:6px"><button class="btn sm ghost" data-act="candPartsOff" data-id="' + c.id + '">교시로 나누지 않기</button><span class="xs muted">학생별 내용은 줄 맨 앞의 [교시] 표시로 나뉘어 저장돼요. 교시 이름은 저장한 뒤 [프로그램] 탭의 [수정]에서 바꿀 수 있어요.</span></div></div>';
+  }
+  if (c.partHint) {
+    return '<div class="note" style="margin-top:8px' + (c.partOn ? ';background:#fffaf0;border-color:#f2d36b' : '') + '"><label class="row"><input type="checkbox" data-change="candPartOn" data-id="' + c.id + '"' + (c.partOn ? ' checked' : '') + '> 🕐 이 자료를 <b>[' + esc(c.partHint) + ']</b> 내용으로 저장하기 (교시마다 따로 받은 자료)</label>'
+      + (c.partOn ? pickRuleHtml(c, tp) + (have || '<div class="xs muted" style="margin-top:4px">같은 활동의 다른 교시 자료를 함께 올리거나 나중에 올리면 학생마다 교시별로 합쳐져요.</div>')
+        : '<div class="xs muted" style="margin-top:4px">' + esc(c.partHint) + '에 한 활동만 담긴 자료라면 체크하세요. 체크하면 학생이 생기부에 넣을 교시를 고르게 돼요.</div>') + '</div>';
+  }
+  return '';
+}
+ACT.candPartOn = function (el) { var c = cand(el.dataset.id); c.partManual = true; setPartOn(c, el.checked); render(); };
+ACT.candPick = function (el) { cand(el.dataset.id).pickOne = el.value === 'one'; };
+ACT.candPartsOff = function (el) {
+  var c = cand(el.dataset.id), off = !c.partsOff;
+  var tbs = c.tables.filter(function (t) { return c.rows.some(function (r) { return r.table === t; }); });
+  tbs.forEach(function (t) { t.partOff = off; });
+  S.upload.cands.forEach(function (cc) {
+    if (!cc.rows.some(function (r) { return tbs.indexOf(r.table) >= 0; })) return;
+    cc.partsOff = off;
+    cc.rows.forEach(function (r) { if (tbs.indexOf(r.table) >= 0) r.content = AK.rowContent(r); });
+    if (cc.common && cc.parts.length) cc.common = off ? AK.unmark(cc.common, cc.parts, true) : AK.markCommon(cc.common, cc.parts);
+  });
+  render();
+};
 // 문서 제목·파일 이름으로 학교 활동 목록의 활동을 찾아 연결
 function linkCatalog(c, fileName) {
   var progs = S.upload.roster.programs;
@@ -3738,12 +4081,16 @@ function compareOf(c) {
   var rt = routeOf(c), by = {}, cnt = { 'new': 0, changed: 0, same: 0 };
   rt.groups.forEach(function (g) {
     var m = U.parts[g.program.programId].map;
+    var al = AK.partAlias(candParts(c), g.program.parts || []);
+    var labs = AK.partLabels((g.program.parts || []).concat(candParts(c).map(function (l) { return al[AK.partKey(l)] || l; })));
     g.records.forEach(function (r) {
-      var old = m[r.sid], st;
+      var old = m[r.sid], st, merged = r.content;
+      // 교시로 나뉜 활동은 이 파일에 있는 교시만 바뀜
+      if (old !== undefined && labs.length && r.content) merged = AK.mergeParts(old, r.content, labs);
       if (old === undefined) st = 'new';
-      else if (r.content && r.content.trim() !== String(old).trim()) st = 'changed';
+      else if (r.content && merged.trim() !== String(old).trim()) st = 'changed';
       else st = 'same';
-      by[r.sid] = { st: st, old: old };
+      by[r.sid] = { st: st, old: old, merged: merged !== r.content ? merged : '' };
       cnt[st]++;
     });
   });
@@ -3760,6 +4107,10 @@ function routeOf(c) {
   var U = S.upload;
   var recs = AK.mergeRecords(c.rows.filter(function (r) { return r.include && r.sid && r.status !== 'other'; }));
   var chosen = c.mode === 'old' && c.programId ? U.roster.programs.filter(function (p) { return p.programId === c.programId; })[0] : null;
+  // 교시로 나뉜 내용은 교시 순서로 정리(한 학생이 교시마다 여러 줄이어도). 연결한 활동의 교시와 번호가 같으면 그 이름으로
+  var have = (chosen && chosen.parts) || [], alias = AK.partAlias(candParts(c), have);
+  var labs = AK.partLabels(have.concat(candParts(c).map(function (l) { return alias[AK.partKey(l)] || l; })));
+  if (labs.length) recs.forEach(function (r) { var sp = AK.splitParts(AK.renameMarks(r.content, alias), labs); if (sp.parts.length) r.content = AK.joinParts(sp.pre, sp.parts); });
   if (!chosen) {
     var out = c.grades ? recs.filter(function (r) { var st = U.ix.bySid[r.sid]; return st && !AK.gradeOk(c.grades, st.grade); }).map(function (r) { return r.sid; }) : [];
     return { groups: [{ program: null, records: recs }], outside: out, recs: recs };
@@ -3838,6 +4189,7 @@ function candHtml(c) {
         c.removeSel = c.removeSel || {};
         var selN = cmp.missing.filter(function (m) { return c.removeSel[m.programId + '|' + m.sid]; }).length;
         html += '<details class="note warn" style="margin-top:8px"' + (c.openMissing ? ' open' : '') + ' data-missing="' + c.id + '"><summary style="cursor:pointer"><b>이번 파일에 없는 기존 참여 학생 ' + cmp.missing.length + '명</b> — 잘못 등록된 학생이면 체크해서 이 활동에서 삭제하세요' + (selN ? ' · <b style="color:var(--bad)">' + selN + '명 삭제 예정</b>' : '') + '</summary>'
+          + (candParts(c).length ? '<div class="small" style="margin-top:6px">🕐 교시별로 받은 자료라면 이 학생들은 <b>다른 교시에만 참여한 학생</b>일 수 있어요. 정말 잘못 등록된 학생만 체크하세요.</div>' : '')
           + '<div class="row small" style="margin:8px 0"><label class="row"><input type="checkbox" data-change="missAll" data-id="' + c.id + '"' + (selN === cmp.missing.length ? ' checked' : '') + '> 전체 선택</label><span class="xs">체크하지 않은 학생은 그대로 남습니다. 삭제하면 학생의 확인 표시·메모도 함께 지워집니다.</span></div>'
           + cmp.missing.map(function (m) {
             var st = S.upload.ix.bySid[m.sid], k = m.programId + '|' + m.sid;
@@ -3846,9 +4198,12 @@ function candHtml(c) {
       }
     }
   }
+  html += partBoxHtml(c);
   if (c.mode === 'old' && c.programId) {
     var tp = progs.filter(function (p) { return p.programId === c.programId; })[0];
-    if (c.common && tp && tp.common) html += '<div class="small muted" style="margin-top:8px">이 활동에는 이미 공통 활동 내용이 있어서, 파일 앞부분의 글은 넣지 않아요.</div>';
+    var cl = AK.partLabels(((tp && tp.parts) || []).concat(candParts(c)));
+    if (c.common && tp && tp.common && cl.length && AK.splitParts(c.common, cl).parts.length) html += '<div style="margin-top:8px"><label class="f">교시별 안내 · 이 활동의 공통 내용에서 이 파일에 있는 교시의 안내만 바꾸거나 더해요 (참여 학생 모두에게 보임)</label><textarea class="inp" style="min-height:56px" data-cf="common" data-id="' + c.id + '">' + esc(c.common) + '</textarea></div>';
+    else if (c.common && tp && tp.common) html += '<div class="small muted" style="margin-top:8px">이 활동에는 이미 공통 활동 내용이 있어서, 파일 앞부분의 글은 넣지 않아요.</div>';
     else if (c.common) html += '<div style="margin-top:8px"><label class="f">공통 활동 내용 · 이 활동의 공통 내용이 비어 있어 함께 저장돼요 (참여 학생 모두에게 보임)</label><textarea class="inp" style="min-height:56px" data-cf="common" data-id="' + c.id + '">' + esc(c.common) + '</textarea><div class="hint">학생 한 명의 내용이면 지운 뒤 저장하세요.</div></div>';
   }
   if (c.commonDropped) html += '<div class="small muted" style="margin-top:6px">학번·이름이 들어 있는 줄 ' + c.commonDropped + '개는 공통 활동 내용에 넣지 않았어요.</div>';
@@ -3884,7 +4239,7 @@ function candHtml(c) {
       else who = s ? '<b class="nowrap">' + esc(s.sid) + ' ' + esc(s.name) + '</b><div class="xs muted">' + esc(s.grade + '학년 ' + s.cls + '반 ' + s.num + '번') + '</div>' : '-';
       return '<tr><td class="c"><input type="checkbox" data-change="rowInc" data-id="' + c.id + '" data-i="' + i + '"' + (r.include ? ' checked' : '') + (r.status === 'other' || r.status === 'otherschool' ? ' disabled' : '') + '></td><td>' + who + '</td>'
         + '<td class="small nowrap ' + lab[1] + '">' + esc(lab[0]) + (r.hint ? '<div class="xs muted">' + esc(r.hint) + '</div>' : '') + (cmpB ? '<div style="margin-top:4px">' + cmpB + '</div>' : '') + '</td>'
-        + '<td><textarea class="inp" data-rc="' + i + '" data-id="' + c.id + '">' + esc(r.content) + '</textarea>' + (cmpR && cmpR.st === 'changed' ? '<div class="xs muted" style="margin-top:4px;white-space:pre-wrap">이전: ' + esc(String(cmpR.old || '(없음)').slice(0, 200)) + '</div>' : '') + '</td><td class="xs muted" style="max-width:260px;white-space:pre-wrap">' + esc(r.raw.slice(0, 300)) + '</td></tr>';
+        + '<td><textarea class="inp" data-rc="' + i + '" data-id="' + c.id + '">' + esc(r.content) + '</textarea>' + (cmpR && cmpR.st === 'changed' ? '<div class="xs muted" style="margin-top:4px;white-space:pre-wrap">이전: ' + esc(String(cmpR.old || '(없음)').slice(0, 200)) + '</div>' + (cmpR.merged ? '<div class="xs" style="margin-top:4px;white-space:pre-wrap;color:#8a6100">저장될 내용(다른 교시는 그대로): ' + esc(cmpR.merged.slice(0, 300)) + '</div>' : '') : '') + '</td><td class="xs muted" style="max-width:260px;white-space:pre-wrap">' + esc(r.raw.slice(0, 300)) + '</td></tr>';
     }).join('') + '</tbody></table></div></div>';
   return html;
 }
@@ -3895,8 +4250,8 @@ ACT.clearUpErr = function () { S.upload.errors = []; render(); };
 ACT.clearCands = function () { confirmBox('대조 결과를 모두 지울까요? (저장하지 않은 내용은 사라집니다)', '지우기', true).then(function (ok) { if (ok) { S.upload.cands = []; S.upload.errors = []; render(); } }); };
 ACT.candInc = function (el) { cand(el.dataset.id).include = el.checked; render(); };
 ACT.candToggle = function (el) { var c = cand(el.dataset.id); c.open = !c.open; render(); };
-ACT.candMode = function (el) { var c = cand(el.dataset.id); c.mode = el.value; c.removeSel = {}; loadPartsFor(c); render(); };
-ACT.candProg = function (el) { var c = cand(el.dataset.id); c.programId = el.value; c.link = c.link === 'many' ? 'picked' : c.link; c.removeSel = {}; loadPartsFor(c); render(); };
+ACT.candMode = function (el) { var c = cand(el.dataset.id); c.mode = el.value; c.removeSel = {}; loadPartsFor(c); autoPartHints(); render(); };
+ACT.candProg = function (el) { var c = cand(el.dataset.id); c.programId = el.value; c.link = c.link === 'many' ? 'picked' : c.link; c.removeSel = {}; loadPartsFor(c); autoPartHints(); render(); };
 ACT.missOne = function (el) { var c = cand(el.dataset.id); c.removeSel = c.removeSel || {}; c.removeSel[el.dataset.k] = el.checked; c.openMissing = true; render(); };
 ACT.missAll = function (el) { var c = cand(el.dataset.id), cmp = compareOf(c); c.removeSel = {}; if (el.checked && cmp && cmp.missing) cmp.missing.forEach(function (m) { c.removeSel[m.programId + '|' + m.sid] = true; }); c.openMissing = true; render(); };
 ACT.candGrade = function (el) {
@@ -3931,7 +4286,7 @@ ACT.toggleCol = function (el) {
   var tb = c.tables.filter(function (t) { return c.rows.some(function (r) { return r.table === t; }); });
   var t = tb[+el.dataset.t], i = +el.dataset.i, k = t.contentCols.indexOf(i);
   if (k >= 0) t.contentCols.splice(k, 1); else { t.contentCols.push(i); t.contentCols.sort(function (a, b) { return a - b; }); }
-  S.upload.cands.forEach(function (cc) { cc.rows.forEach(function (r) { if (r.table === t) r.content = AK.rowContent(r); }); });
+  S.upload.cands.forEach(function (cc) { var hit = false; cc.rows.forEach(function (r) { if (r.table === t) { r.content = AK.rowContent(r); hit = true; } }); if (hit) cc.parts = candStrong(cc); });
   render();
 };
 document.addEventListener('input', function (e) {
@@ -3950,7 +4305,7 @@ ACT.analyzePaste = function () {
   addDocs([doc]);
 };
 ACT.saveUpload = function () {
-  var U = S.upload, items = [], problems = [], outsideN = 0, sum = { 'new': 0, changed: 0, same: 0, remove: 0 }, newProg = 0;
+  var U = S.upload, items = [], problems = [], outsideN = 0, sum = { 'new': 0, changed: 0, same: 0, remove: 0 }, newProg = 0, newPre = 0;
   U.cands.filter(function (c) { return c.include; }).forEach(function (c) {
     var rt = routeOf(c), cmp = compareOf(c);
     var rem = {};
@@ -3964,25 +4319,33 @@ ACT.saveUpload = function () {
       if (cmp) { sum['new'] += cmp.cnt['new']; sum.changed += cmp.cnt.changed; sum.same += cmp.cnt.same; }
       sum.remove += remN;
       var used = {};
-      rt.groups.forEach(function (g) { items.push({ programId: g.program.programId, program: { common: c.common }, records: g.records, remove: rem[g.program.programId] || [] }); used[g.program.programId] = 1; });
+      rt.groups.forEach(function (g) { items.push({ programId: g.program.programId, program: { common: c.common }, records: g.records, remove: rem[g.program.programId] || [], parts: candParts(c), pickRule: c.pickOne ? 'one' : '' }); used[g.program.programId] = 1; });
       Object.keys(rem).forEach(function (pid) { if (!used[pid]) items.push({ programId: pid, records: [], remove: rem[pid] }); });
     } else {
       if (!String(c.name).trim()) { problems.push(c.fileName + ': 활동 이름을 입력하세요.'); return; }
       if (!c.area) { problems.push('"' + c.name + '": 기록 영역을 선택하세요.'); return; }
-      sum['new'] += rt.recs.length; newProg++;
-      items.push({ program: { name: c.name, area: c.area, grades: c.grades, date: c.date, teacher: c.teacher, common: c.common, source: c.fileName + (c.label ? ' / ' + c.label : '') }, records: rt.recs });
+      sum['new'] += rt.recs.length; newProg++; newPre += rt.recs.length;
+      items.push({ program: { name: c.name, area: c.area, grades: c.grades, date: c.date, teacher: c.teacher, common: c.common, source: c.fileName + (c.label ? ' / ' + c.label : '') }, records: rt.recs, parts: candParts(c), pickRule: c.pickOne ? 'one' : '' });
     }
   });
   if (problems.length) return infoBox('저장 전에 확인해 주세요', '<div class="err">' + problems.map(esc).join('<br>') + '</div>');
   if (!items.length) return toast('저장할 학생 기록이 없습니다.', 'err');
   // 같은 활동으로 저장되는 묶음(예: 1차·2차 탭, 같은 활동의 파일 두 개)은 하나로 합침:
   // 양쪽에 모두 있는 학생은 내용을 이어 붙이고(뒤의 것이 앞의 것을 덮어쓰지 않게), 한쪽에 있는 학생은 삭제 대상에서 뺌
+  // 새 활동도 이름·대상 학년·영역이 같으면 하나로(예: 5교시 탭·6교시 탭을 새 활동 하나로)
   var merged = [], byPid = {}, dupN = 0;
   items.forEach(function (it) {
-    if (!it.programId) { merged.push(it); return; }
-    var m = byPid[it.programId];
-    if (!m) { m = byPid[it.programId] = { programId: it.programId, program: { common: (it.program && it.program.common) || '' }, records: [], remove: [], by: {} }; merged.push(m); }
-    else if (it.program && it.program.common && m.program.common.indexOf(it.program.common) < 0) m.program.common += (m.program.common ? '\n' : '') + it.program.common;
+    var key = it.programId ? 'p:' + it.programId : 'n:' + AK.progKey(it.program.name) + '|' + AK.parseGrades(it.program.grades) + '|' + it.program.area;
+    var m = byPid[key];
+    if (!m) {
+      m = byPid[key] = it.programId ? { programId: it.programId, program: { common: (it.program && it.program.common) || '' }, records: [], remove: [], by: {} } : { program: Object.assign({}, it.program, { common: it.program.common || '' }), records: [], remove: [], by: {} };
+      m.parts = (it.parts || []).slice(); m.pickRule = it.pickRule || '';
+      merged.push(m);
+    } else {
+      if (it.program && it.program.common && m.program.common.indexOf(it.program.common) < 0) m.program.common += (m.program.common ? '\n' : '') + it.program.common;
+      m.parts = AK.sortParts(AK.partLabels(m.parts.concat(it.parts || [])));
+      m.pickRule = m.pickRule || it.pickRule || '';
+    }
     it.records.forEach(function (r) {
       var ex = m.by[r.sid];
       if (ex) { dupN++; if (r.content && String(ex.content || '').indexOf(r.content) < 0) ex.content = (ex.content ? ex.content + '\n' : '') + r.content; }
@@ -3990,8 +4353,19 @@ ACT.saveUpload = function () {
     });
     (it.remove || []).forEach(function (sid) { if (m.remove.indexOf(sid) < 0) m.remove.push(sid); });
   });
-  merged.forEach(function (m) { if (m.by) { m.remove = m.remove.filter(function (sid) { return !m.by[sid]; }); delete m.by; } });
+  merged.forEach(function (m) {
+    if (m.by) { m.remove = m.remove.filter(function (sid) { return !m.by[sid]; }); delete m.by; }
+    if (m.parts && m.parts.length) {
+      // 여러 탭·파일에서 이어 붙인 내용도 교시 순서로
+      m.records.forEach(function (r) { var sp = AK.splitParts(r.content, m.parts); if (sp.parts.length) r.content = AK.joinParts(sp.pre, sp.parts); });
+      if (m.program.common) m.program.common = (function (sp) { return sp.parts.length ? AK.joinParts(sp.pre, sp.parts) : m.program.common; })(AK.splitParts(m.program.common, m.parts));
+    } else { delete m.parts; delete m.pickRule; }
+  });
   items = merged;
+  // 하나로 합친 새 활동은 한 개로, 겹친 학생은 한 명으로 셈
+  var newItems = items.filter(function (m) { return !m.programId; });
+  newProg = newItems.length;
+  sum['new'] += newItems.reduce(function (a, m) { return a + m.records.length; }, 0) - newPre;
   var msg = '이렇게 저장할까요?\n\n· 새로 추가: ' + sum['new'] + '명' + (newProg ? ' (새 활동 ' + newProg + '개 포함)' : '') + '\n· 내용 변경: ' + sum.changed + '명 — 학생이 다시 확인하도록 ✓ 표시가 풀립니다\n· 변경 없음: ' + sum.same + '명'
     + (sum.remove ? '\n· 삭제: ' + sum.remove + '명 (이번 파일에 없는 기존 참여 학생)' : '') + (dupN ? '\n· 같은 활동의 여러 탭·파일에 모두 있는 학생 ' + dupN + '명은 내용을 이어 붙여 저장합니다' : '') + (outsideN ? '\n\n대상 학년이 아닌 학생 ' + outsideN + '명이 포함되어 있습니다.' : '');
   confirmBox(msg, '저장', sum.remove > 0).then(function (ok) {
@@ -4113,6 +4487,7 @@ function viewBpEditor() {
     + '<span class="right muted small">' + (d.scope ? esc(d.scope.grade + '학년 ' + d.scope.cls + '반 ') : '') + '학생 ' + recs.length + '명</span></div>'
     + (p.commonWarn ? '<div class="note warn" style="margin-top:10px">⚠ 공통 활동 내용에 학생(' + esc(p.commonWarn) + ')의 학번이 들어 있어, 학생 화면에는 보이지 않게 막았어요. [프로그램] 탭에서 이 활동의 [수정]을 눌러 고쳐 주세요.</div>' : '')
     + (p.common ? '<div class="note" style="margin-top:10px"><b>공통 활동 내용</b> <span class="xs">(참여 학생 모두에게 함께 보여요 · [프로그램] 탭의 [수정]에서 바꿀 수 있어요)</span><div style="white-space:pre-wrap;margin-top:4px">' + esc(p.common) + '</div></div>' : '')
+    + bpPartsSummary(p, recs)
     + '</div>';
   if (!recs.length) return html + '<div class="card empty">' + (d.scope ? '우리 반 학생 중 이 활동에 올라간 학생이 없습니다.' : '이 활동에 올라간 학생이 없습니다.') + '</div>';
   html += '<div class="card" style="margin-bottom:12px"><div class="row"><b style="margin-right:4px">한꺼번에 고치기</b>'
@@ -4135,6 +4510,34 @@ function viewBpEditor() {
   return html + bpBarHtml();
 }
 
+// 교시로 나뉜 활동: 학생들이 고른 교시 현황(교시 조합별 인원)
+function bpPicked(x) {
+  var mp = actParts({ parts: S.bp.data.program.parts, content: x.content, pick: x.pick });
+  return mp ? mp.picked : null;
+}
+function bpPartsSummary(p, recs) {
+  if (!p.parts || !p.parts.length) return '';
+  var cnt = {}, order = [], none = 0, plain = 0;
+  recs.forEach(function (x) {
+    var pk = bpPicked(x);
+    if (pk === null) { plain++; return; }
+    if (!pk.length) { none++; return; }
+    var k = pk.join(' + ');
+    if (!cnt[k]) { cnt[k] = 0; order.push(k); }
+    cnt[k]++;
+  });
+  return '<div class="note" style="margin-top:10px">🕐 <b>교시마다 내용이 다른 활동</b> · ' + p.parts.map(function (l) { return '<b>[' + esc(l) + ']</b>'; }).join(' ') + ' · 학생 선택: ' + (p.pickOne ? '하나만' : '하나 이상(모두 골라도 됨)')
+    + '<div class="row small" style="margin-top:6px;gap:6px"><span>학생이 고른 교시</span>' + order.map(function (k) { return '<span class="badge" style="background:#fff7d6;color:#8a6100">★ ' + esc(k) + ' ' + cnt[k] + '명</span>'; }).join('')
+    + '<span class="badge ' + (none ? 'warn' : '') + '">아직 안 고름 ' + none + '명</span>' + (plain ? '<span class="badge">교시 표시 없는 내용 ' + plain + '명</span>' : '') + '</div>'
+    + '<div class="xs muted" style="margin-top:4px">학생별 내용에서 줄 맨 앞의 [교시] 표시로 교시를 나눠요. 표시를 지우거나 바꾸면 학생이 그 교시를 고를 수 없어요. 한꺼번에 고치기·정리는 [교시] 표시를 건드리지 않아요.</div></div>';
+}
+// 한꺼번에 고치기·정리: 교시로 나뉜 내용이면 [교시] 표시는 두고 글만 바꿈
+function bpMapText(v, fn) {
+  var labs = (S.bp && S.bp.data && S.bp.data.program.parts) || [];
+  var sp = labs.length ? AK.splitParts(v, labs) : null;
+  if (!sp || !sp.parts.length) return fn(v);
+  return AK.joinParts(fn(sp.pre), sp.parts.map(function (q) { return { label: q.label, text: fn(q.text) }; }));
+}
 function bpRowHtml(x) {
   var b = S.bp, v = bpText(x), changed = bpHas(b.draft, x.recId), conflict = !!b.conflict[x.recId];
   var rows = Math.max(2, Math.min(10, Math.ceil(AK.charCount(v) / 48) + v.split('\n').length - 1));
@@ -4149,7 +4552,9 @@ function bpRowHtml(x) {
 function bpRevertBtn(x, changed) { return changed ? '<button class="btn sm ghost" data-act="bpRevert" data-id="' + esc(x.recId) + '">↺ 되돌리기</button>' : ''; }
 function bpMetaHtml(x, v) {
   var changed = !bpSame(v, x.content);
-  return '<div class="xs muted" style="margin-top:4px">' + AK.charCount(v) + '자 · ' + AK.neisBytes(v) + '바이트' + (changed ? ' · <b style="color:var(--warn)">고침 (저장 전)</b>' : '') + '</div>'
+  var labs = (S.bp && S.bp.data && S.bp.data.program.parts) || [];
+  var ch = labs.length ? AK.chosenText(v, labs, x.pick || []) : null;
+  return '<div class="xs muted" style="margin-top:4px">' + AK.charCount(v) + '자 · ' + AK.neisBytes(v) + '바이트' + (ch ? ' · <span style="color:#8a6100">학생이 고른 교시만 ' + AK.charCount(ch) + '자</span>' : '') + (changed ? ' · <b style="color:var(--warn)">고침 (저장 전)</b>' : '') + '</div>'
     + (changed ? '<div class="diff bp-diff">' + diffHtml(x.content || '', v) + '</div>' : '');
 }
 function bpStatusHtml(x) {
@@ -4158,7 +4563,9 @@ function bpStatusHtml(x) {
   else if (x.check === 'issue') s.push('<span class="badge warn">학생 ✎ 수정 요청</span>');
   else if (x.changedAt) s.push('<span class="badge warn">학생 재확인 대기</span>');
   else s.push('<span class="badge">학생 확인 전</span>');
-  if (x.select) s.push('<span class="badge pri">★ 기재 희망</span>');
+  var pk = bpPicked(x);
+  if (pk) s.push(pk.length ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ ' + esc(pk.join(' · ')) + '</span>' : '<span class="badge warn">교시 안 고름</span>');
+  else if (x.select) s.push('<span class="badge pri">★ 기재 희망</span>');
   var html = '<div class="row" style="gap:4px">' + s.join('') + '</div>';
   if (x.note) html += '<div class="xs" style="margin-top:6px;background:#fff7e8;border-radius:8px;padding:4px 8px">💬 학생 메모: ' + esc(x.note) + '</div>';
   var info = [];
@@ -4238,26 +4645,33 @@ ACT.bpReplace = function () {
   if (!f) return toast('찾을 말을 입력하세요.', 'err');
   var n = 0, hits = 0;
   bpVisible().forEach(function (x) {
-    var parts = bpText(x).split(f);
-    if (parts.length < 2) return;
-    hits += parts.length - 1; n++;
-    bpSet(x, parts.join(r));
+    var c = 0;
+    var nv = bpMapText(bpText(x), function (t) { var ps = t.split(f); c += ps.length - 1; return ps.join(r); });
+    if (!c) return;
+    hits += c; n++;
+    bpSet(x, nv);
   });
-  if (!hits) return toast('지금 보이는 학생의 내용에 "' + f + '"이(가) 없어요.', 'err');
+  if (!hits) {
+    var inMark = bpVisible().some(function (x) { return bpText(x).indexOf(f) >= 0; });
+    return toast(inMark ? '"' + f + '"은(는) [교시] 표시 안에만 있어요. 교시 이름은 [프로그램] 탭의 [수정]에서 바꿔 주세요.' : '지금 보이는 학생의 내용에 "' + f + '"이(가) 없어요.', 'err');
+  }
   render();
   toast(n + '명에서 ' + hits + '곳을 바꿨어요. 확인한 뒤 [저장]을 눌러 주세요.', 'ok');
 };
 ACT.bpTidy = function (el) {
   var kind = el.dataset.v, n = 0;
   bpVisible().forEach(function (x) {
-    var cur = bpText(x), nv;
-    if (kind === 'nl') nv = cur.replace(/[ \t ]*\n+[ \t ]*/g, ' ').trim();
-    else nv = cur.split('\n').map(function (l) { return l.replace(/[ \t ]{2,}/g, ' ').trim(); }).join('\n').trim();
+    var cur = bpText(x);
+    var nv = bpMapText(cur, function (t) {
+      if (kind === 'nl') return t.replace(/[ \t ]*\n+[ \t ]*/g, ' ').trim();
+      return t.split('\n').map(function (l) { return l.replace(/[ \t ]{2,}/g, ' ').trim(); }).join('\n').trim();
+    });
     if (bpSame(nv, cur)) return;
     n++;
     bpSet(x, nv);
   });
-  if (!n) return toast(kind === 'nl' ? '지금 보이는 학생 중 줄바꿈이 들어간 내용이 없어요.' : '지금 보이는 학생 중 겹친 띄어쓰기가 있는 내용이 없어요.');
+  var partsNote = ((S.bp.data.program.parts || []).length ? ' ([교시] 줄은 그대로 둬요)' : '');
+  if (!n) return toast((kind === 'nl' ? '지금 보이는 학생 중 줄바꿈이 들어간 내용이 없어요.' : '지금 보이는 학생 중 겹친 띄어쓰기가 있는 내용이 없어요.') + partsNote);
   render();
   toast(n + '명의 내용을 정리했어요. 확인한 뒤 [저장]을 눌러 주세요.', 'ok');
 };
