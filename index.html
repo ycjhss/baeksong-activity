@@ -662,14 +662,25 @@ var AK = (function () {
   }
 
   // ── 영역 추천 ──
+  // 행특(행동특성 및 종합의견) 자료: 이름·제목·열 제목에 행동특성·행특·행발·행동발달이 있으면 행특 영역(행특이 활동 영역으로 쓰일 때만)
+  var BH_RE = /(행동특성|행특|행발|행동발달)/;
+  function bhOk(areas) { return (areas || []).some(function (a) { return a.key === 'behavior' && a.activity !== false; }); }
   function suggestArea(text, areas) {
     var t = str(text).replace(/\s/g, '');
     var has = function (k) { return areas.some(function (a) { return a.key === k; }); };
+    if (BH_RE.test(t) && bhOk(areas)) return 'behavior';
     if (/(동아리|클럽|부서활동)/.test(t) && has('club')) return 'club';
     if (/(진로|직업|학과|전공|대학탐방|대학교|멘토|커리어|박람회|진학|직무|체험처|인터뷰|롤모델)/.test(t) && has('career')) return 'career';
     if (/(자치|학생회|학급회|자율|수련|체육대회|축제|안전|캠페인|봉사|행사|교육|토론|학교폭력|인성|환경|기념|입학|졸업|축전|협의회|학급)/.test(t) && has('auto')) return 'auto';
     return '';
   }
+
+  // 행특 자료 이름에서 행특을 가리키는 말과 '자료·문구' 같은 말을 뺀 나머지(활동 이름)
+  var BH_STRIP = /(행동\s*특성(\s*및\s*종합\s*의견)?|종합\s*의견|행동\s*발달(\s*사항)?|행특|행발|기재\s*(문구|내용)|자료|문구|초안|최종본?|수정본?|입력용?)/g;
+  function bhCore(name) { return normCell(str(name).replace(BH_STRIP, ' ').replace(/[()（）\[\]【】_\-–·.,:：|\/]+/g, ' ')).trim(); }
+  // 남는 말이 학년·반·연도·담임 같은 말뿐이면 담임이 쓴 행특 문장(학생별 기재안)으로 봄. 예: "2학년 3반 행동특성 및 종합의견"
+  var BH_CLASS = /(20\d{2}\s*(학년도|년도|년)?|[1-3]\s*학년\s*\d{1,2}\s*반|[1-3]\s*-\s*\d{1,2}(\s*반)?|[1-3]\s*학년|\d{1,2}\s*반|우리\s*반|학급\s*전체|반\s*전체|학급|담임(\s*(의견|소견|선생님))?|학생별|전체|명단|결과)/g;
+  function bhLooksDraft(name) { return bhCore(name).replace(BH_CLASS, ' ').replace(/[^가-힣A-Za-z]/g, '').length < 2; }
 
   // ── 한 줄(칸 배열)에서 학생 찾기 ──
   var PARTICLES = /(은|는|이|가|의|을|를|와|과|도|에게|께서|이가|학생은|학생이|학생의|학생|님)$/;
@@ -1264,6 +1275,14 @@ var AK = (function () {
           date: base.date, teacher: base.teacher, common: g ? '' : base.common, commonDropped: g ? 0 : dropped,
           tables: tables, rows: [],
         };
+        // 이름에는 없어도 내용 열 제목이 '행동특성 및 종합의견' 같은 행특이면 행특 영역
+        var headTxt = tables.map(function (t) { return t.contentCols.map(function (i) { return t.labels[i]; }).join(' '); }).join(' ').replace(/\s/g, '');
+        if (!c.area && BH_RE.test(headTxt) && bhOk(areas)) c.area = 'behavior';
+        if (c.area === 'behavior') {
+          c.bhDraft = bhLooksDraft(c.name);
+          var core = bhCore(c.name);
+          if (!c.bhDraft && core.length >= 2) c.name = core;
+        }
         groups[g].forEach(function (e) {
           var row = {
             status: e.status, sid: e.student ? e.student.sid : '', options: (e.options || []).map(function (s) { return s.sid; }),
@@ -1447,7 +1466,7 @@ var AK = (function () {
     fixOoxml: fixOoxml, schoolMatch: schoolMatch, rowSchool: rowSchool, nameLike: nameLike, xlsxFromParts: xlsxFromParts, findStudent: findStudent, personsFrom: personsFrom, multiStudents: multiStudents, blockLayout: blockLayout, searchStudents: searchStudents, contentFrom: contentFrom, stripIdentity: stripIdentity, analyze: analyze, rowContent: rowContent, mergeRecords: mergeRecords,
     cleanTitle: cleanTitle, sidParts: sidParts, canonSid: canonSid, lookupSid: lookupSid, findDate: findDate, findTeacher: findTeacher, parseRoster: parseRoster,
     partKey: partKey, partLabels: partLabels, splitParts: splitParts, partAlias: partAlias, renameMarks: renameMarks, joinParts: joinParts, mergeParts: mergeParts, chosenText: chosenText, unmark: unmark, sortParts: sortParts,
-    partOfHeader: partOfHeader, partValue: partValue, partFromName: partFromName, markCommon: markCommon, stripPart: stripPart,
+    partOfHeader: partOfHeader, partValue: partValue, partFromName: partFromName, markCommon: markCommon, stripPart: stripPart, bhCore: bhCore, bhLooksDraft: bhLooksDraft,
   };
 })();
 /*PURE-END*/
@@ -3986,7 +4005,9 @@ function addDocs(docs) {
     }
     cs.forEach(function (c) {
       c.id = 'c' + (++candSeq); c.include = !c.hidden; c.open = !c.hidden; c.grades = '';
-      linkCatalog(c, doc.fileName);
+      c.bhMode = c.area === 'behavior' && c.bhDraft && areaOf('behavior').draft ? 'draft' : 'act';
+      if (c.bhMode === 'draft') c.mode = 'new';
+      if (c.bhMode !== 'draft') { linkCatalog(c, doc.fileName); c.linked = true; }
       U.cands.push(c);
       loadPartsFor(c);
     });
@@ -4055,6 +4076,33 @@ function partBoxHtml(c) {
   }
   return '';
 }
+// ── 행특 자료: 행특에 넣을 활동(학생이 고름)으로, 또는 담임 의견(학생별 행특 기재안)으로 ──
+function candIsBh(c) {
+  if (c.bhMode === 'draft') return true;
+  if (c.mode === 'new') return isBh(c.area);
+  var tp = candProgram(c);
+  return !!(tp && isBh(tp.area));
+}
+function bhBoxHtml(c) {
+  var a = areaOf('behavior'), draft = c.bhMode === 'draft';
+  return '<div class="note" style="margin-top:8px;background:#fffdf5;border-color:#f2d36b"><b>📎 행동특성 및 종합의견 자료</b> — 어떻게 넣을까요?'
+    + '<div class="stack" style="margin-top:6px;gap:6px">'
+    + '<label class="row small" style="align-items:flex-start"><input type="radio" name="bh_' + c.id + '" value="act" data-change="candBh" data-id="' + c.id + '"' + (draft ? '' : ' checked') + '> <span><b>행특에 넣을 활동으로</b> — 학생 화면 [내 활동 확인]에 바로 보이고, 학생이 행특에 넣을지 골라요. (예: 또래 상담부, 학급 도우미 자료)</span></label>'
+    + (a.draft ? '<label class="row small" style="align-items:flex-start"><input type="radio" name="bh_' + c.id + '" value="draft" data-change="candBh" data-id="' + c.id + '"' + (draft ? ' checked' : '') + '> <span><b>담임 의견으로</b> — 학생마다 [행동특성 및 종합의견] 기재안에 새 버전으로 들어가요. (담임이 쓴 행특 문장 자료)</span></label>' : '')
+    + (!draft && c.mode === 'new' && (c.bhOther || []).length ? '<div class="xs" style="margin-left:22px;color:var(--warn)">학교 활동 목록에 이름이 같은 다른 영역 활동이 있어요: ' + c.bhOther.map(esc).join(', ') + '. 행특 자료가 아니면 위의 [학교 활동 목록의 활동으로 저장]에서 고르세요.</div>' : '')
+    + (draft ? (a.viewOnly ? '<div class="xs muted" style="margin-left:22px">이 사이트는 행특을 \'학생은 보기만\'으로 쓰고 있어요. 학생 공개는 학급 현황에서 정해요.</div>'
+        : '<label class="row small" style="margin-left:22px"><input type="checkbox" data-change="candBhPub" data-id="' + c.id + '"' + (c.bhPub ? ' checked' : '') + '> 저장하면서 학생에게 검토 요청 <span class="xs muted">(체크하지 않으면 학생에게는 아직 비공개)</span></label>')
+      + '<div class="xs muted" style="margin-left:22px">이미 쓴 기재안이 있으면 새 버전으로 들어가고 예전 버전은 기록으로 남아요. 최종 확정한 학생은 건너뛰어요.</div>' : '')
+    + '</div></div>';
+}
+ACT.candBh = function (el) {
+  var c = cand(el.dataset.id);
+  c.bhMode = el.value;
+  if (c.bhMode === 'draft') { c.mode = 'new'; c.programId = ''; }
+  else { c.area = 'behavior'; if (!c.linked) { c.linked = true; linkCatalog(c, c.fileName); if (c.mode === 'old' && !isBh((candProgram(c) || {}).area)) { c.mode = 'new'; c.programId = ''; } } loadPartsFor(c); }
+  render();
+};
+ACT.candBhPub = function (el) { cand(el.dataset.id).bhPub = el.checked; };
 ACT.candPartOn = function (el) { var c = cand(el.dataset.id); c.partManual = true; setPartOn(c, el.checked); render(); };
 ACT.candPick = function (el) { cand(el.dataset.id).pickOne = el.value === 'one'; };
 ACT.candPartsOff = function (el) {
@@ -4075,6 +4123,15 @@ function linkCatalog(c, fileName) {
   var m = AK.matchPrograms(c.name, progs);
   if (!m.exact.length && !m.near.length && fileName) m = AK.matchPrograms(AK.cleanTitle(fileName), progs);
   var hits = m.exact.length ? m.exact : m.near;
+  // 행특 자료로 보이면 행특 영역 활동에만 연결. 이름이 같은 다른 영역 활동은 알려만 줌
+  c.bhOther = [];
+  if (isBh(c.area)) {
+    var bhHits = (m.exact.concat(m.near)).filter(function (p) { return isBh(p.area); });
+    c.bhOther = hits.filter(function (p) { return !isBh(p.area); }).map(function (p) { return progLabel(p); });
+    var bhExact = bhHits.filter(function (p) { return m.exact.indexOf(p) >= 0; });
+    m = { exact: bhExact, near: bhExact.length ? [] : bhHits };
+    hits = bhExact.length ? bhExact : bhHits;
+  }
   var keys = {}; hits.forEach(function (p) { keys[AK.progKey(p.name)] = 1; });
   var nk = Object.keys(keys).length;
   c.link = '';
@@ -4201,6 +4258,8 @@ function candHtml(c) {
     + '<span class="right small"><span class="st-ok">매칭 ' + ((cnt.ok || 0) + (cnt.fixed || 0)) + '</span>' + (cnt.mismatch ? ' · <span class="st-warn">확인 ' + cnt.mismatch + '</span>' : '') + (cnt.ambiguous ? ' · <span class="st-warn">동명이인 ' + cnt.ambiguous + '</span>' : '') + ((cnt.none || 0) + (cnt.unknown || 0) ? ' · <span class="st-bad">미매칭 ' + ((cnt.none || 0) + (cnt.unknown || 0)) + '</span>' : '') + (cnt.other ? ' · <span class="st-mute">타 학급 ' + cnt.other + '</span>' : '') + (cnt.otherschool ? ' · <span class="st-mute">타학교·기관 ' + cnt.otherschool + '</span>' : '') + ' · 저장 ' + inc + '명</span>'
     + '<button class="btn sm ghost" data-act="candToggle" data-id="' + c.id + '">' + (c.open ? '접기' : '펼치기') + '</button></div>';
   if (!c.open) return html + '</div>';
+  if (c.bhMode === 'draft') html += bhBoxHtml(c);
+  else {
   var sug = c.suggest || [];
   html += '<div class="row" style="margin-top:10px"><label class="row small"><input type="radio" name="mode_' + c.id + '" value="old" data-change="candMode" data-id="' + c.id + '"' + (c.mode === 'old' ? ' checked' : '') + '> 학교 활동 목록의 활동으로 저장</label>'
     + '<label class="row small"><input type="radio" name="mode_' + c.id + '" value="new" data-change="candMode" data-id="' + c.id + '"' + (c.mode === 'new' ? ' checked' : '') + '> 목록에 없는 새 활동</label>'
@@ -4249,10 +4308,10 @@ function candHtml(c) {
       + '<div class="row" style="margin-top:8px"><span class="f" style="margin:0">기록 대상 학년</span>' + ['1', '2', '3'].map(function (g) { return '<label class="row small"><input type="checkbox" data-change="candGrade" data-id="' + c.id + '" data-g="' + g + '"' + (c.grades && c.grades.split(',').indexOf(g) >= 0 ? ' checked' : '') + '> ' + g + '학년</label>'; }).join('') + '<span class="xs muted">(안 고르면 전체 학년 · 새 활동은 학교 활동 목록에도 추가됩니다)</span></div>'
       + '<div style="margin-top:8px"><label class="f">공통 활동 내용 (참여 학생 모두에게 함께 보임)</label><textarea class="inp" style="min-height:56px" data-cf="common" data-id="' + c.id + '">' + esc(c.common) + '</textarea></div>';
   }
-  var bhOld = c.mode === 'old' && c.programId && progs.some(function (p) { return p.programId === c.programId && isBh(p.area); });
-  if ((c.mode === 'new' && isBh(c.area)) || bhOld) html += '<div class="note" style="margin-top:8px">📎 ' + BH_NOTE + '</div>';
+  if (candIsBh(c)) html += bhBoxHtml(c);
+  }
   tb.forEach(function (t, ti) {
-    html += '<div class="small muted" style="margin-top:10px">표' + (tb.length > 1 ? ' ' + (ti + 1) : '') + '에서 <b>개별 활동 내용</b>으로 쓸 열:</div><div class="colchips">' + t.labels.map(function (lab, i) {
+    html += '<div class="small muted" style="margin-top:10px">표' + (tb.length > 1 ? ' ' + (ti + 1) : '') + '에서 <b>' + (c.bhMode === 'draft' ? '행특 기재안 내용' : '개별 활동 내용') + '</b>으로 쓸 열:</div><div class="colchips">' + t.labels.map(function (lab, i) {
       if (!lab || ['sid', 'name', 'grade', 'cls', 'num', 'gcn', 'seq', 'school'].indexOf(t.roles[i]) >= 0) return '';
       var on = t.contentCols.indexOf(i) >= 0;
       return '<button class="chip ' + (on ? 'on' : '') + '" data-act="toggleCol" data-id="' + c.id + '" data-t="' + ti + '" data-i="' + i + '">' + esc(lab) + '</button>';
@@ -4261,9 +4320,9 @@ function candHtml(c) {
   var dl = 'dl_' + c.id;
   var pool = sc.role === 'teacher' ? U.roster.students.filter(function (s) { return s.grade === sc.grade && s.cls === sc.cls; }) : U.roster.students;
   html += '<datalist id="' + dl + '">' + pool.map(function (s) { return '<option value="' + esc(s.sid + ' ' + s.name) + '">' + esc(s.grade + '-' + s.cls + '-' + s.num) + '</option>'; }).join('') + '</datalist>';
-  var cmpAll = compareOf(c);
+  var cmpAll = c.bhMode === 'draft' ? null : compareOf(c);
   if (cmpAll && cmpAll.loading) cmpAll = null;
-  html += '<div class="rows tbl-wrap" data-scroll="rows_' + c.id + '"><table class="t"><thead><tr><th class="c">저장</th><th>학생</th><th>상태</th><th style="min-width:260px">개별 활동 내용</th><th>원본</th></tr></thead><tbody>'
+  html += '<div class="rows tbl-wrap" data-scroll="rows_' + c.id + '"><table class="t"><thead><tr><th class="c">저장</th><th>학생</th><th>상태</th><th style="min-width:260px">' + (c.bhMode === 'draft' ? '행특 기재안 내용' : '개별 활동 내용') + '</th><th>원본</th></tr></thead><tbody>'
     + c.rows.map(function (r, i) {
       var s = r.sid ? U.ix.bySid[r.sid] : null;
       var lab = ST_LAB[r.status] || [r.status, ''];
@@ -4343,7 +4402,17 @@ ACT.analyzePaste = function () {
 };
 ACT.saveUpload = function () {
   var U = S.upload, items = [], problems = [], outsideN = 0, sum = { 'new': 0, changed: 0, same: 0, remove: 0 }, newProg = 0, newPre = 0;
+  var bhRows = { pub: {}, priv: {} }, bhN = 0;
   U.cands.filter(function (c) { return c.include; }).forEach(function (c) {
+    if (c.bhMode === 'draft') {
+      // 담임 의견: 학생마다 행특 기재안 새 버전(같은 학생이 여러 탭·파일에 있으면 이어 붙임)
+      var box = c.bhPub && !areaOf('behavior').viewOnly ? bhRows.pub : bhRows.priv;
+      AK.mergeRecords(c.rows.filter(function (r) { return r.include && r.sid && r.status !== 'other'; })).forEach(function (r) {
+        if (!String(r.content || '').trim()) return;
+        box[r.sid] = box[r.sid] ? box[r.sid] + '\n' + r.content : r.content;
+      });
+      return;
+    }
     var rt = routeOf(c), cmp = compareOf(c);
     var rem = {};
     if (cmp && cmp.missing) cmp.missing.forEach(function (m) { if (c.removeSel && c.removeSel[m.programId + '|' + m.sid]) (rem[m.programId] = rem[m.programId] || []).push(m.sid); });
@@ -4366,7 +4435,10 @@ ACT.saveUpload = function () {
     }
   });
   if (problems.length) return infoBox('저장 전에 확인해 주세요', '<div class="err">' + problems.map(esc).join('<br>') + '</div>');
-  if (!items.length) return toast('저장할 학생 기록이 없습니다.', 'err');
+  var bhList = function (o) { return Object.keys(o).map(function (sid) { return { sid: sid, area: 'behavior', content: o[sid] }; }); };
+  var bhPub = bhList(bhRows.pub), bhPriv = bhList(bhRows.priv);
+  bhN = bhPub.length + bhPriv.length;
+  if (!items.length && !bhN) return toast('저장할 학생 기록이 없습니다.', 'err');
   // 같은 활동으로 저장되는 묶음(예: 1차·2차 탭, 같은 활동의 파일 두 개)은 하나로 합침:
   // 양쪽에 모두 있는 학생은 내용을 이어 붙이고(뒤의 것이 앞의 것을 덮어쓰지 않게), 한쪽에 있는 학생은 삭제 대상에서 뺌
   // 새 활동도 이름·대상 학년·영역이 같으면 하나로(예: 5교시 탭·6교시 탭을 새 활동 하나로)
@@ -4403,12 +4475,31 @@ ACT.saveUpload = function () {
   var newItems = items.filter(function (m) { return !m.programId; });
   newProg = newItems.length;
   sum['new'] += newItems.reduce(function (a, m) { return a + m.records.length; }, 0) - newPre;
-  var msg = '이렇게 저장할까요?\n\n· 새로 추가: ' + sum['new'] + '명' + (newProg ? ' (새 활동 ' + newProg + '개 포함)' : '') + '\n· 내용 변경: ' + sum.changed + '명 — 학생이 다시 확인하도록 ✓ 표시가 풀립니다\n· 변경 없음: ' + sum.same + '명'
+  var bhMsg = bhN ? '\n· 행특 담임 의견(기재안): ' + bhN + '명' + (bhPub.length && bhPriv.length ? ' (학생에게 검토 요청 ' + bhPub.length + '명 · 비공개 ' + bhPriv.length + '명)' : bhPub.length ? ' (학생에게 검토 요청)' : ' (학생에게는 아직 비공개)') : '';
+  var msg = !items.length ? '이렇게 저장할까요?\n' + bhMsg : '이렇게 저장할까요?\n\n· 새로 추가: ' + sum['new'] + '명' + (newProg ? ' (새 활동 ' + newProg + '개 포함)' : '') + '\n· 내용 변경: ' + sum.changed + '명 — 학생이 다시 확인하도록 ✓ 표시가 풀립니다\n· 변경 없음: ' + sum.same + '명' + bhMsg
     + (sum.remove ? '\n· 삭제: ' + sum.remove + '명 (이번 파일에 없는 기존 참여 학생)' : '') + (dupN ? '\n· 같은 활동의 여러 탭·파일에 모두 있는 학생 ' + dupN + '명은 내용을 이어 붙여 저장합니다' : '') + (outsideN ? '\n\n대상 학년이 아닌 학생 ' + outsideN + '명이 포함되어 있습니다.' : '');
   confirmBox(msg, '저장', sum.remove > 0).then(function (ok) {
     if (!ok) return;
-    call('saveUpload', { items: items }).then(function (r) {
-      infoBox('저장 완료', ((r.commonSkipped || []).length ? '<div class="note warn" style="margin-bottom:8px">공통 활동 내용에 학생 학번이 들어 있어 공통 내용은 넣지 않았어요: <b>' + r.commonSkipped.map(esc).join(', ') + '</b></div>' : '') + '<p>' + (r.programs ? '새 활동 <b>' + r.programs + '</b>개 · ' : '') + '새로 추가 <b>' + r.inserted + '</b>명 · 내용 변경 <b>' + r.changed + '</b>명 · 변경 없음 ' + r.unchanged + '명' + (r.removed ? ' · 삭제 <b>' + r.removed + '</b>명' : '') + (r.skipped ? ' · 권한 밖 제외 ' + r.skipped + '건' : '') + '</p><p class="small muted">학생들은 로그인하면 바로 확인할 수 있고, 내용이 바뀐 활동에는 "다시 확인해 주세요" 표시가 붙습니다.</p>');
+    var bd = [];
+    var drafts = function () {
+      var p = Promise.resolve();
+      [[bhPub, true], [bhPriv, false]].forEach(function (x) { if (x[0].length) p = p.then(function () { return call('bulkDrafts', { rows: x[0], publish: x[1], memo: '자료 올리기' }).then(function (r) { bd.push(r); }); }); });
+      return p;
+    };
+    var bhDone = function () {
+      if (!bhN) return '';
+      var t = { saved: 0, unchanged: 0, skipped: 0, finalSkipped: 0 };
+      bd.forEach(function (r) { Object.keys(t).forEach(function (k) { t[k] += r[k] || 0; }); });
+      return '<p>📝 행특 담임 의견(기재안): 새 버전 <b>' + t.saved + '</b>명 · 같음 ' + t.unchanged + (t.finalSkipped ? ' · 최종 확정이라 건너뜀 ' + t.finalSkipped : '') + (t.skipped ? ' · 제외 ' + t.skipped : '') + '</p>';
+    };
+    (items.length ? call('saveUpload', { items: items }) : Promise.resolve(null)).then(function (r) { return drafts().then(function () { return r; }); }).then(function (r) {
+      if (!r) {
+        infoBox('저장 완료', bhDone() + '<p class="small muted">학생 상세의 [행동특성 및 종합의견] 탭에서 확인하고 다듬을 수 있어요.</p>');
+        U.cands = U.cands.filter(function (c) { return !c.include; });
+        render();
+        return;
+      }
+      infoBox('저장 완료', bhDone() + ((r.commonSkipped || []).length ? '<div class="note warn" style="margin-bottom:8px">공통 활동 내용에 학생 학번이 들어 있어 공통 내용은 넣지 않았어요: <b>' + r.commonSkipped.map(esc).join(', ') + '</b></div>' : '') + '<p>' + (r.programs ? '새 활동 <b>' + r.programs + '</b>개 · ' : '') + '새로 추가 <b>' + r.inserted + '</b>명 · 내용 변경 <b>' + r.changed + '</b>명 · 변경 없음 ' + r.unchanged + '명' + (r.removed ? ' · 삭제 <b>' + r.removed + '</b>명' : '') + (r.skipped ? ' · 권한 밖 제외 ' + r.skipped + '건' : '') + '</p><p class="small muted">학생들은 로그인하면 바로 확인할 수 있고, 내용이 바뀐 활동에는 "다시 확인해 주세요" 표시가 붙습니다.</p>');
       U.cands = U.cands.filter(function (c) { return !c.include; });
       U.parts = {};
       call('rosterForMatch').then(function (rr) { U.roster = rr; render(); });
