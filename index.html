@@ -107,6 +107,9 @@ textarea.inp{resize:vertical;min-height:84px;line-height:1.6}
 .side-part{border-left:3px solid var(--line);padding:3px 0 3px 8px;margin-top:6px}
 .side-part.on{border-left-color:#f2d36b;background:#fffbea}
 .side-part.off{opacity:.55}
+.bh-picks{margin-top:12px;border:1px dashed #f2d36b;background:#fffdf5;border-radius:10px;padding:10px 12px}
+.bh-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;background:#fff}
+.bh-item.on{border-color:#f2d36b;background:#fffbea}
 /* 기재안 */
 .draft{margin-bottom:16px}
 .draft .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
@@ -1605,6 +1608,9 @@ function areas() { return (S.settings && S.settings.areas) || []; }
 function areaOf(key) { return areas().filter(function (a) { return a.key === key; })[0] || { key: key, label: key || '미분류', limit: 0 }; }
 function areaBadge(key) { var a = areaOf(key); var cls = ['auto', 'club', 'career', 'personal', 'behavior', 'etc'].indexOf(a.key) >= 0 ? a.key : 'etc'; return '<span class="badge area-' + cls + '">' + esc(a.label) + '</span>'; }
 function activityAreas() { return areas().filter(function (a) { return a.activity; }); }
+// 행특(행동특성 및 종합의견) 영역의 활동: 담임 의견(기재안)과 함께 넣을지 학생이 고름
+function isBh(key) { return key === 'behavior'; }
+var BH_NOTE = '행동특성 및 종합의견 영역 활동은 학생 화면 [내 활동 확인]에 바로 보이고, 학생이 행특에 넣을지 골라요. 담임 의견은 학생 상세의 [행동특성 및 종합의견] 기재안에 따로 써 주세요.';
 function draftAreas() { return areas().filter(function (a) { return a.draft; }); }
 function areaOptions(sel, withEmpty) {
   return (withEmpty ? '<option value="">— 영역 선택 —</option>' : '') + activityAreas().map(function (a) { return '<option value="' + esc(a.key) + '"' + (a.key === sel ? ' selected' : '') + '>' + esc(a.label) + '</option>'; }).join('');
@@ -1873,6 +1879,8 @@ function studentActs(d, c) {
   var recheck = acts.filter(function (a) { return a.changedAt && !a.check; }).length;
   var needPick = acts.filter(function (a) { var mp = actParts(a); return mp && !mp.picked.length; }).length;
   if (needPick) html += '<div class="note" style="margin-bottom:12px">🕐 교시마다 한 활동이 다른 활동이 <b>' + needPick + '개</b> 있어요. 아래에서 <b>생기부에 넣고 싶은 교시</b>를 골라 주세요.</div>';
+  var bhList = acts.filter(function (a) { return isBh(a.area); });
+  if (bhList.length && !bhList.some(function (a) { return a.select; })) html += '<div class="note" style="margin-bottom:12px">📎 <b>행동특성 및 종합의견</b>에 담임선생님 의견과 함께 넣을 수 있는 활동이 <b>' + bhList.length + '개</b> 있어요. 아래에서 행특에 넣고 싶은 활동을 골라 주세요.</div>';
   if (recheck) html += '<div class="note warn" style="margin-bottom:12px">🔄 선생님이 내용을 고친 활동이 <b>' + recheck + '개</b> 있어요. 아래에서 <b>"내용이 수정됐어요"</b> 표시가 붙은 활동을 다시 확인해 주세요.</div>';
   html += '<div class="sumbar"><div class="sum"><div class="k">등록된 활동</div><div class="v">' + c.total + '</div></div>'
     + '<div class="sum"><div class="k">✓ 확인 완료</div><div class="v" style="color:var(--ok)">' + c.ok + ' <span class="small muted">/ ' + c.total + '</span></div></div>'
@@ -1887,8 +1895,9 @@ function studentActs(d, c) {
   list.filter(function (a) { return S.areaFilter === 'all' || S.areaFilter === a.key; }).forEach(function (a) {
     var items = acts.filter(function (x) { return x.area === a.key; });
     var selN = items.filter(function (x) { return x.select; }).length;
-    html += '<div class="area-sec"><div class="hd"><h3>' + esc(a.label) + '</h3><span class="muted small">활동 ' + items.length + '개 · 기재 희망 ' + selN + '개</span>'
-      + (a.limit ? '<span class="muted xs right">생기부 ' + esc(a.label) + ' 최대 ' + a.limit + '자 — 꼭 넣고 싶은 활동을 골라 주세요</span>' : '') + '</div>'
+    html += '<div class="area-sec"><div class="hd"><h3>' + esc(a.label) + '</h3><span class="muted small">활동 ' + items.length + '개 · ' + (isBh(a.key) ? '행특에 넣기 ' : '기재 희망 ') + selN + '개</span>'
+      + (isBh(a.key) ? '<span class="muted xs right">담임선생님 의견과 함께 넣을 수 있는 활동이에요. 행특은 최대 ' + a.limit + '자라 모두 들어가지 못할 수 있어요 — 넣고 싶은 활동을 골라 주세요</span>'
+        : a.limit ? '<span class="muted xs right">생기부 ' + esc(a.label) + ' 최대 ' + a.limit + '자 — 꼭 넣고 싶은 활동을 골라 주세요</span>' : '') + '</div>'
       + items.map(actCard).join('') + '</div>';
   });
   html += '<div class="card" style="margin-top:20px"><div class="row"><div><h3>빠진 활동이 있나요?</h3><div class="muted small">[학교 활동 목록]에서 참여·미참여를 확인하고 [참여했어요]로 알려 주세요. 목록에 없는 활동은 오른쪽 버튼으로 알릴 수 있어요.</div></div><div class="row right"><button class="btn" data-act="stab" data-v="school">학교 활동 목록</button><button class="btn primary" data-act="openReport">+ 목록에 없는 활동 알리기</button></div></div>';
@@ -1968,7 +1977,7 @@ function actCard(a) {
     + (a.reply ? '<div class="small" style="margin-top:8px;background:var(--priSoft);border-radius:8px;padding:6px 10px">💬 <b>선생님 답변</b> <span class="xs muted">' + esc(fmtDT(a.replyAt)) + '</span><br>' + nl2br(a.reply) + '</div>' : '')
     + '<div class="acts"><button class="tog ' + (a.check === 'ok' ? 'on-ok' : '') + '" data-act="stuCheck" data-id="' + esc(a.recId) + '" data-v="ok">✓ 맞아요</button>'
     + '<button class="tog ' + (a.check === 'issue' ? 'on-issue' : '') + '" data-act="stuCheck" data-id="' + esc(a.recId) + '" data-v="issue">✎ 내용이 달라요</button>'
-    + (mp ? '' : '<button class="tog ' + (a.select ? 'on-star' : '') + '" data-act="stuSelect" data-id="' + esc(a.recId) + '">' + (a.select ? '★ 기재 희망' : '☆ 기재 희망') + '</button>')
+    + (mp ? '' : '<button class="tog ' + (a.select ? 'on-star' : '') + '" data-act="stuSelect" data-id="' + esc(a.recId) + '">' + (isBh(a.area) ? (a.select ? '★ 행특에 넣을래요' : '☆ 행특에 넣기') : (a.select ? '★ 기재 희망' : '☆ 기재 희망')) + '</button>')
     + (!showNote ? '<button class="tog" data-act="openNote" data-id="' + esc(a.recId) + '">💬 메모</button>' : '') + '</div>'
     + (showNote ? '<div class="notebox"><textarea class="inp" style="min-height:60px" placeholder="달라진 점, 빠진 내용, 강조하고 싶은 점 등을 적어 주세요" data-bind="' + noteKey + '">' + esc(fv(noteKey, a.note)) + '</textarea><div class="row" style="margin-top:6px"><span class="muted xs">' + (a.note ? '저장된 메모가 있어요' : '') + '</span><button class="btn sm right" data-act="saveNote" data-id="' + esc(a.recId) + '">메모 저장</button></div></div>' : '')
     + recHistToggle(a, true)
@@ -2120,6 +2129,20 @@ function draftHistoryHtml(x) {
   }
   return out;
 }
+// 행특 카드 안: 담임 의견과 함께 넣을 수 있는 활동(학생이 고름)
+function bhPicksHtml(d, a) {
+  var list = (d.activities || []).filter(function (x) { return isBh(x.area); });
+  if (!list.length) return '';
+  var n = list.filter(function (x) { return x.select; }).length;
+  return '<div class="bh-picks"><div class="row"><b class="small">📎 행특에 함께 넣을 수 있는 활동 ' + list.length + '개</b><span class="right small">' + (n ? '<b style="color:#8a6100">★ ' + n + '개 골랐어요</b>' : '아직 고르지 않았어요') + '</span></div>'
+    + '<div class="xs muted" style="margin-top:2px">담임선생님 의견과 함께 행동특성 및 종합의견에 넣고 싶은 활동을 골라 주세요. 행특은 최대 ' + a.limit + '자라 고른 활동이 모두 들어가지 못할 수도 있어요. 담임선생님이 고른 내용을 보고 문장을 정리해요.</div>'
+    + list.map(function (x) {
+      var mp = actParts(x);
+      return '<div class="bh-item' + (x.select ? ' on' : '') + '"><div class="row"><b>' + esc(x.programName) + '</b><span class="xs muted">' + esc(x.date || '') + '</span>'
+        + (mp ? '<span class="xs muted right">교시 고르기는 [내 활동 확인]에서</span>' : '<button class="tog right' + (x.select ? ' on-star' : '') + '" data-act="stuSelect" data-id="' + esc(x.recId) + '">' + (x.select ? '★ 넣을래요' : '☆ 넣기') + '</button>') + '</div>'
+        + '<div class="small" style="margin-top:4px">' + nl2br(x.content) + '</div></div>';
+    }).join('') + '</div>';
+}
 function studentDrafts(d) {
   var html = '';
   if (S.settings.commentGuide) html += '<div class="note" style="margin-bottom:14px">✍️ ' + nl2br(S.settings.commentGuide) + '</div>';
@@ -2140,6 +2163,7 @@ function studentDrafts(d) {
       html += x.visible
         ? '<div class="note" style="margin-bottom:8px">담임선생님이 보여 주는 내용이에요. 이 영역은 <b>읽기만</b> 할 수 있어요.' + (x.final ? ' (최종본)' : '') + '</div><div class="draft-text' + (x.final ? ' final' : '') + '">' + nl2br(x.content) + '</div>'
         : '<div class="muted">담임선생님이 공개하면 여기에서 볼 수 있어요.</div>';
+      if (isBh(a.key)) html += bhPicksHtml(d, a);
       html += '</div>';
       return;
     }
@@ -2150,12 +2174,14 @@ function studentDrafts(d) {
     html += '<div class="card draft"><div class="hd">' + areaBadge(a.key) + '<h3>' + esc(a.label) + '</h3>'
       + (cur ? (isFinal ? '<span class="badge ok">✅ 최종 확정</span>' : isOk ? '<span class="badge ok">✓ 확인 완료</span>' : x.status === '수정요청' ? '<span class="badge warn">요청 보냄 · 선생님 검토 중</span>' : '<span class="badge warn">확인해 주세요</span>') : '')
       + (cur ? '<span class="muted xs right">' + vs.length + '번째 공개본 · ' + esc(fmtDT(cur.createdAt)) + '</span>' : '') + '</div>';
-    if (!cur) { html += '<div class="muted">담임선생님이 아직 내용을 올리지 않았어요. 올라오면 여기에서 확인할 수 있어요.</div></div>'; return; }
+    if (!cur) { html += '<div class="muted">담임선생님이 아직 내용을 올리지 않았어요. 올라오면 여기에서 확인할 수 있어요.</div>' + (isBh(a.key) ? bhPicksHtml(d, a) : '') + '</div>'; return; }
     html += (isFinal ? '<div class="note" style="margin-bottom:8px;background:var(--okSoft);border-color:#bfe3cb;color:#14532d">✅ 최종본으로 확정되었습니다' + (x.finalAt ? ' (' + esc(fmtDT(x.finalAt)) + ')' : '') + '. 이 내용이 생활기록부에 입력됩니다.</div>' : '')
+      + (isBh(a.key) && (d.activities || []).some(function (y) { return isBh(y.area); }) ? '<div class="xs muted" style="margin-bottom:4px">담임선생님이 쓴 내용</div>' : '')
       + '<div class="draft-text ' + (isFinal ? 'final' : '') + '">' + nl2br(cur.content) + '</div>' + meter(cur.content, a.limit);
     // 이번 공개본에 남긴 요청·답변(바로 보이게)
     var curCs = x.comments.filter(function (c) { return c.v >= cur.v; });
     if (curCs.length) html += '<div class="thread">' + curCs.map(commentHtml).join('') + '</div>';
+    if (isBh(a.key)) html += bhPicksHtml(d, a);
     if (!isFinal) {
       var k = 'cmt_' + a.key, kk = 'ck_' + a.key, kind = fv(kk, 'fix') === 'add' ? 'add' : 'fix';
       html += '<div style="margin-top:12px"><div class="row" style="margin-bottom:6px"><b class="small">선생님께 보내기</b>'
@@ -2484,7 +2510,16 @@ function viewDetail() {
       + only.map(sideAct).join('') + addActBtn();
   }
   var left;
-  if (a.activity) {
+  if (a.activity && isBh(area)) {
+    // 행특: 행특 영역 활동(학생이 넣을지 고름) + 다른 영역에서 학생이 ★·메모를 남긴 활동(참고)
+    var bl = d.activities.filter(function (x) { return x.area === area; });
+    bl.sort(function (p, q) { return (q.select ? 1 : 0) - (p.select ? 1 : 0); });
+    var ref = d.activities.filter(function (x) { return x.area !== area && (x.select || x.note); });
+    left = '<div class="row" style="margin-bottom:4px"><h3 style="margin:0">행특에 넣을 수 있는 활동</h3><span class="muted small">' + bl.length + '건 · 학생이 고름 ★' + bl.filter(function (x) { return x.select; }).length + '</span></div>'
+      + '<div class="xs muted" style="margin-bottom:8px">학생이 [행특에 넣기]로 고른 활동은 ★로 보여요. 담임 의견과 함께 오른쪽 기재안에 정리해 주세요.</div>'
+      + (bl.length ? bl.map(sideAct).join('') : '<div class="card empty">행특 영역으로 올린 활동이 없습니다. 담임 의견만 쓰면 돼요.</div>') + addActBtn()
+      + '<h3 style="margin:16px 0 8px">참고: 다른 영역에서 학생이 기재 희망(★)·메모를 남긴 활동</h3>' + (ref.length ? ref.map(sideAct).join('') : '<div class="card empty">학생이 선택한 활동이 없습니다.</div>');
+  } else if (a.activity) {
     var list = d.activities.filter(function (x) { return x.area === area; });
     list.sort(function (p, q) { return (q.select ? 1 : 0) - (p.select ? 1 : 0); });
     left = '<div class="row" style="margin-bottom:8px"><h3 style="margin:0">' + esc(a.label) + ' 활동 자료</h3><span class="muted small">' + list.length + '건 · ★' + list.filter(function (x) { return x.select; }).length + '</span></div>'
@@ -2498,7 +2533,7 @@ function viewDetail() {
 function addActBtn() { return '<button class="btn sm" data-act="addRecord" style="margin-top:4px">+ 활동 직접 추가</button>'; }
 function sideAct(x) {
   var mp = actParts(x);
-  var star = mp ? (mp.picked.length ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ ' + esc(mp.picked.join(' · ')) + '</span>' : '<span class="badge warn">교시 안 고름</span>') : (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ 기재 희망</span>' : '');
+  var star = mp ? (mp.picked.length ? '<span class="badge" style="background:#fff7d6;color:#8a6100">★ ' + esc(mp.picked.join(' · ')) + '</span>' : '<span class="badge warn">교시 안 고름</span>') : (x.select ? '<span class="badge" style="background:#fff7d6;color:#8a6100">' + (isBh(x.area) ? '★ 학생이 행특에 넣기로 고름' : '★ 기재 희망') + '</span>' : '');
   var flags = (x.check === 'ok' ? '<span class="badge ok">학생 ✓</span>' : x.check === 'issue' ? '<span class="badge warn">학생 ✎ 수정필요</span>' : x.changedAt ? '<span class="badge warn">' + (recCounts(x.history).edits ? recCounts(x.history).edits + '차 ' : '내용 ') + '수정됨 · 학생 재확인 대기</span>' : '<span class="badge">미확인</span>') + star;
   return '<div class="side-act"><div class="row">' + (areaOf(x.area).draft ? '' : areaBadge(x.area)) + '<span class="t">' + esc(x.programName) + '</span><span class="muted xs">' + esc([x.date, x.teacher].filter(Boolean).join(' · ')) + '</span><span class="right row" style="gap:4px">' + flags + '</span></div>'
     + (x.common ? '<div class="small" style="margin-top:6px;background:var(--soft);border-radius:8px;padding:6px 10px;white-space:pre-wrap;color:#344054"><span class="xs muted">공통 활동 내용 · 이 활동 참여 학생 모두에게 보여요</span><br>' + esc(x.common) + '</div>' + (x.commonWarn ? '<div class="note warn small" style="margin-top:6px">⚠ 이 공통 활동 내용에 학생(' + esc(x.commonWarn) + ')의 학번이 들어 있어, 학생 화면에는 보이지 않게 막았어요. [프로그램] 탭에서 이 활동의 [수정]을 눌러 고쳐 주세요.</div>' : '') : '')
@@ -4214,6 +4249,8 @@ function candHtml(c) {
       + '<div class="row" style="margin-top:8px"><span class="f" style="margin:0">기록 대상 학년</span>' + ['1', '2', '3'].map(function (g) { return '<label class="row small"><input type="checkbox" data-change="candGrade" data-id="' + c.id + '" data-g="' + g + '"' + (c.grades && c.grades.split(',').indexOf(g) >= 0 ? ' checked' : '') + '> ' + g + '학년</label>'; }).join('') + '<span class="xs muted">(안 고르면 전체 학년 · 새 활동은 학교 활동 목록에도 추가됩니다)</span></div>'
       + '<div style="margin-top:8px"><label class="f">공통 활동 내용 (참여 학생 모두에게 함께 보임)</label><textarea class="inp" style="min-height:56px" data-cf="common" data-id="' + c.id + '">' + esc(c.common) + '</textarea></div>';
   }
+  var bhOld = c.mode === 'old' && c.programId && progs.some(function (p) { return p.programId === c.programId && isBh(p.area); });
+  if ((c.mode === 'new' && isBh(c.area)) || bhOld) html += '<div class="note" style="margin-top:8px">📎 ' + BH_NOTE + '</div>';
   tb.forEach(function (t, ti) {
     html += '<div class="small muted" style="margin-top:10px">표' + (tb.length > 1 ? ' ' + (ti + 1) : '') + '에서 <b>개별 활동 내용</b>으로 쓸 열:</div><div class="colchips">' + t.labels.map(function (lab, i) {
       if (!lab || ['sid', 'name', 'grade', 'cls', 'num', 'gcn', 'seq', 'school'].indexOf(t.roles[i]) >= 0) return '';
