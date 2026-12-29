@@ -191,6 +191,21 @@ textarea.inp.bp-ta{min-height:0;font-size:14px;padding:7px 9px;line-height:1.6;f
 .bp-bar{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 -2px 10px rgba(16,24,40,.08);padding:10px 14px;margin-top:12px}
 .bp-bar.dirty{border-color:#f3d9ab;background:#fffaf0}
 @media (max-width:640px){.bp-bar{padding:8px 10px;gap:6px}.bp-bar>.xs{display:none}}
+
+/* 봉사활동 실적 */
+table.vol-t td.vx{min-width:220px}
+table.vol-t tr.vol-yr td{background:var(--soft);font-weight:700;font-size:12.5px;color:#344054;padding:5px 10px}
+table.t tr.vol-open>td{background:#fafcff;padding:10px 12px}
+@media (max-width:640px){
+  table.vol-t thead{display:none}
+  table.vol-t,table.vol-t tbody,table.vol-t tr,table.vol-t td{display:block;width:auto}
+  table.vol-t tr{border-bottom:1px solid var(--line);padding:8px 10px}
+  table.vol-t td{border:0;padding:1px 0;text-align:left!important;min-width:0!important}
+  table.vol-t td[data-l]::before{content:attr(data-l);color:var(--sub);font-size:11.5px;margin-right:6px}
+  table.vol-t td.vx{font-weight:600}
+  table.vol-t td.vh,table.vol-t td.vc{display:inline-block;margin-right:14px}
+  table.vol-t tr.vol-yr{padding:0} table.vol-t tr.vol-yr td{padding:6px 10px}
+}
 </style>
 </head>
 <body>
@@ -1456,6 +1471,159 @@ var AK = (function () {
     return out;
   }
 
+  // ── 봉사활동 실적 표(나이스: 일자 또는 기간 · 장소 또는 주관기관명 · 활동 내용 · 시간 · 누계시간) ──
+  // 서버(Code.gs volDate_·volHours_)와 같은 규칙
+  function volDate(v) {
+    var t = normCell(v);
+    if (!t) return '';
+    var p2 = function (x) { return ('0' + x).slice(-2); };
+    var one = function (s, yy) {
+      s = str(s).replace(/(까지|부터)$/, '').trim().replace(/\.$/, '');
+      var m = s.match(/^(\d{4})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})\s*일?$/) || s.match(/^(\d{4})(\d{2})(\d{2})$/);
+      var k;
+      if (!m) { k = s.match(/^(\d{2})\s*[.\-\/]\s*(\d{1,2})\s*[.\-\/]\s*(\d{1,2})$/); if (k) m = [k[0], '20' + k[1], k[2], k[3]]; }
+      if (!m && yy) { k = s.match(/^(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})\s*일?$/); if (k) m = [k[0], yy, k[1], k[2]]; }
+      if (!m) return null;
+      var mo = +m[2], d = +m[3];
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+      return m[1] + '.' + p2(mo) + '.' + p2(d) + '.';
+    };
+    var single = one(t);
+    if (single) return single;
+    var parts = t.split(/\s*(?:[~∼～〜]|부터)\s*/).filter(Boolean);
+    if (parts.length !== 2) { var h = t.match(/^(\d{4}\D+\d{1,2}\D+\d{1,2}\.?)\s*-\s*(\d.*)$/); parts = h ? [h[1], h[2]] : []; }
+    if (parts.length === 2) {
+      var a = one(parts[0]), b = a ? one(parts[1], a.slice(0, 4)) : null;
+      if (a && b) return a === b ? a : a + '~' + b;
+    }
+    return t;
+  }
+  function volHours(v) {
+    var t = str(v).replace(/,/g, '').replace(/\s+/g, ' ').trim();
+    if (!t) return '';
+    var h = null, m1 = t.match(/(\d+(?:\.\d+)?)\s*시간/), m2 = t.match(/(\d+)\s*분/);
+    if (m1 || m2) h = (m1 ? parseFloat(m1[1]) : 0) + (m2 ? parseInt(m2[1], 10) / 60 : 0);
+    else if (/^\d+(?:\.\d+)?$/.test(t)) h = parseFloat(t);
+    if (h == null || !isFinite(h) || h < 0 || h > 9999) return '';
+    return String(Math.round(h * 100) / 100);
+  }
+  function volNum(v) { var x = parseFloat(v); return isFinite(x) ? x : 0; }
+  function volFmt(x) { x = Math.round(x * 100) / 100; return String(x); }
+  // 정렬 열쇠: 날짜(기간이면 시작일). 날짜를 못 읽으면 맨 뒤
+  function volDateKey(date) { var m = str(date).match(/^(\d{4})\.(\d{2})\.(\d{2})\./); return m ? m[1] + m[2] + m[3] : ''; }
+  // 학년도(3월~다음 해 2월)
+  function volYear(date) { var k = volDateKey(date); if (!k) return ''; var y = +k.slice(0, 4), mo = +k.slice(4, 6); return String(mo <= 2 ? y - 1 : y); }
+  function volSort(rows) {
+    return (rows || []).map(function (r, i) { return { r: r, i: i, k: volDateKey(r.date) || '99999999' }; }).sort(function (a, b) {
+      if (a.k !== b.k) return a.k < b.k ? -1 : 1;
+      var ca = str(a.r.cum), cb = str(b.r.cum);
+      if (ca !== '' && cb !== '' && volNum(ca) !== volNum(cb)) return volNum(ca) - volNum(cb);
+      return a.i - b.i;
+    }).map(function (x) { return x.r; });
+  }
+  // 누계: 적힌 누계가 있으면 그대로, 없으면 앞 줄 누계 + 시간. odd: 적힌 누계가 앞 줄과 이어지지 않음(첫 줄은 앞서 쌓인 시간이 있을 수 있어 표시하지 않음)
+  function volCum(sorted) {
+    var last = null;
+    return (sorted || []).map(function (r) {
+      var h = volNum(r.hours), has = str(r.cum) !== '', shown;
+      var expect = last == null ? null : last + h;
+      if (has) shown = volNum(r.cum); else shown = (last == null ? 0 : last) + h;
+      var odd = has && expect != null && Math.abs(shown - expect) > 0.001;
+      last = shown;
+      return Object.assign({}, r, { shown: volFmt(shown), auto: !has, odd: odd });
+    });
+  }
+  function volSum(withCum) {
+    var hrs = 0; (withCum || []).forEach(function (r) { hrs += volNum(r.hours); });
+    var lastRow = withCum && withCum.length ? withCum[withCum.length - 1] : null;
+    return { n: (withCum || []).length, hours: volFmt(hrs), cum: lastRow ? lastRow.shown : '0' };
+  }
+  function volRole(label) {
+    var t = str(label).replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s/g, '');
+    if (!t || t.length > 24) return '';
+    if (/누계/.test(t)) return 'vcum';
+    if (/(일자|기간|날짜|일시|활동일|봉사일|실시일)/.test(t)) return 'vdate';
+    if (/(장소|주관|기관명|단체|봉사처|활동처)/.test(t)) return 'vplace';
+    if (/^(활동내용|봉사내용|봉사활동내용|내용|활동명|봉사활동명|활동|봉사활동|활동내역|봉사내역|봉사활동내역)$/.test(t)) return 'vcontent';
+    if (/(시간|시수)$/.test(t)) return 'vhours';
+    return '';
+  }
+  var VOL_ID = { sid: 1, name: 1, gcn: 1, grade: 1, cls: 1, num: 1, seq: 1 };
+  function volHeader(cells) {
+    if (cells.some(function (c) { return str(c).length > 30; })) return null;
+    var roles = cells.map(function (c) { var v = volRole(c); if (v) return v; var h = headerRole(c); return VOL_ID[h] ? h : ''; });
+    var has = {};
+    roles.forEach(function (r) { if (r) has[r] = (has[r] || 0) + 1; });
+    if (!has.vcontent || !(has.vdate || has.vhours)) return null;
+    // 반 칸이 없으면 '학년'은 기록의 학년(학생 찾기에 쓰지 않음)
+    if (has.grade && !has.cls) roles = roles.map(function (r) { return r === 'grade' ? '' : r; });
+    var col = {};
+    roles.forEach(function (r, i) { if (r && col[r] == null) col[r] = i; });
+    roles = roles.map(function (r, i) { return /^v/.test(r) && col[r] !== i ? '' : r; });
+    return { roles: roles, col: col, ids: !!(has.sid || has.name || has.gcn) };
+  }
+  var VOL_TOTAL = /^(합계|총계|소계|계|누계|합|총|총합|총시간|봉사시간합계|시간합계)$/;
+  // tables: [{ rows, name(시트 이름), file(파일 이름) }] → { items, stats, noHeader }
+  // items: { ti, ri, date, place, content, hours, cum, rawHours, student, status, hint, options, idText, gkey }
+  function volParse(tables, ix, ctx) {
+    var out = { items: [], stats: { tables: 0, example: 0, total: 0, incomplete: 0, badHours: 0 }, noHeader: [] };
+    var textStudent = function (text) {
+      var t = normCell(text);
+      if (!t) return null;
+      var r = findStudent([t], ix, [], true, ctx);
+      return r.status === 'ok' ? r.student : null;
+    };
+    (tables || []).forEach(function (tb, ti) {
+      var rows = tb.rows || [];
+      var hd = null, carry = null, title = null, found = false;
+      var sheetSt = textStudent(tb.name), fileSt = textStudent(str(tb.file).replace(/\.[A-Za-z0-9]+$/, ''));
+      for (var i = 0; i < rows.length; i++) {
+        var cells = (rows[i] || []).map(function (c) { return normCell(c); });
+        if (!cells.some(Boolean)) continue;
+        var h = volHeader(cells);
+        if (h) { hd = h; carry = null; found = true; continue; }
+        var joined = cells.filter(Boolean).join(' ');
+        if (!hd) { var ts = textStudent(joined); if (ts) title = ts; continue; }   // 표 위의 제목 줄(예: 2학년 3반 1번 김하늘)
+        if (EXAMPLE_RE.test(joined)) { out.stats.example++; continue; }
+        var g = function (k) { return hd.col[k] != null ? (cells[hd.col[k]] || '') : ''; };
+        var content = g('vcontent'), date = g('vdate'), hoursT = g('vhours'), cumT = g('vcum');
+        var first = (cells.filter(Boolean)[0] || '').replace(/\s/g, '');
+        if (VOL_TOTAL.test(date.replace(/\s/g, '')) || VOL_TOTAL.test(content.replace(/\s/g, '')) || VOL_TOTAL.test(first)) { out.stats.total++; continue; }
+        // 학생: 학번·이름 칸이 있는 표는 줄마다(비어 있으면 위 줄 학생), 없는 표는 제목 줄·시트 이름·파일 이름
+        var who = null;
+        if (hd.ids) {
+          var idc = cells.map(function (c, j) { return hd.roles[j] && !/^v/.test(hd.roles[j]) ? c : ''; });
+          if (idc.some(Boolean)) {
+            var fs = findStudent(idc, ix, hd.roles, false, ctx);
+            who = { student: fs.status === 'ok' ? fs.student : null, status: fs.status, hint: fs.hint || '', options: fs.options || [], idText: idc.filter(Boolean).join(' '), how: fs.how || '' };
+            carry = who;
+          } else who = carry;
+        }
+        var dateN = volDate(date), hoursN = volHours(hoursT), cumN = volHours(cumT);
+        if (!content || (!dateN && !hoursN)) {
+          if (!hd.ids && !content) { var ty = textStudent(joined); if (ty) { title = ty; continue; } }   // 표 사이에 낀 학생 이름 줄
+          var other = cells.some(function (c, j) { return c && /^v/.test(hd.roles[j] || ''); });
+          if (other) out.stats.incomplete++;
+          continue;
+        }
+        if (!hd.ids) {
+          var st = title || sheetSt || fileSt;
+          who = st ? { student: st, status: 'ok', hint: '', options: [], idText: '', how: title ? 'title' : sheetSt ? 'sheet' : 'file' }
+            : { student: null, status: 'none', hint: '표에 학번·이름 칸이 없음', options: [], idText: '' };
+        } else if (!who) who = { student: null, status: 'none', hint: '학번·이름 칸이 비어 있음', options: [], idText: '' };
+        if (hoursT && !hoursN) out.stats.badHours++;
+        out.items.push({
+          ti: ti, ri: i, table: tb.name || '', file: tb.file || '',
+          date: dateN, place: g('vplace'), content: content, hours: hoursN, cum: cumN, rawHours: hoursT && !hoursN ? hoursT : '',
+          student: who.student, status: who.status, hint: who.hint, options: who.options, idText: who.idText, how: who.how || '',
+          gkey: ti + '|' + (who.student ? who.student.sid : (who.idText || (hd.ids ? '' : 'table'))),
+        });
+      }
+      if (found) out.stats.tables++; else out.noHeader.push(tb.name || tb.file || '');
+    });
+    return out;
+  }
+
   return {
     progKey: progKey, parseGrades: parseGrades, gradesLabel: gradesLabel, gradeOk: gradeOk, areaFromText: areaFromText,
     matchPrograms: matchPrograms, routeRecords: routeRecords, parseProgramTable: parseProgramTable,
@@ -1467,6 +1635,7 @@ var AK = (function () {
     cleanTitle: cleanTitle, sidParts: sidParts, canonSid: canonSid, lookupSid: lookupSid, findDate: findDate, findTeacher: findTeacher, parseRoster: parseRoster,
     partKey: partKey, partLabels: partLabels, splitParts: splitParts, partAlias: partAlias, renameMarks: renameMarks, joinParts: joinParts, mergeParts: mergeParts, chosenText: chosenText, unmark: unmark, sortParts: sortParts,
     partOfHeader: partOfHeader, partValue: partValue, partFromName: partFromName, markCommon: markCommon, stripPart: stripPart, bhCore: bhCore, bhLooksDraft: bhLooksDraft,
+    volDate: volDate, volHours: volHours, volDateKey: volDateKey, volYear: volYear, volSort: volSort, volCum: volCum, volSum: volSum, volRole: volRole, volHeader: volHeader, volParse: volParse,
   };
 })();
 /*PURE-END*/
@@ -1523,7 +1692,7 @@ function rawCall(req) {
 }
 // 접속이 몰릴 때: 서버가 잠깐 바쁘면(BUSY, 아직 아무것도 하지 않은 상태) 잠시 뒤 자동으로 다시 보냄.
 // 연결 실패·구글 한도 초과는 읽기·로그인 요청만 다시 보냄(쓰기는 이미 반영됐을 수 있으므로)
-var SAFE_RETRY = { boot: 1, studentLogin: 1, staffLogin: 1, me: 1, logout: 1, studentHome: 1, classOverview: 1, studentDetail: 1, rosterForMatch: 1, listPrograms: 1, programParticipants: 1, programRecords: 1, staffAlerts: 1, listReports: 1, exportClass: 1, listStaff: 1, getSettings: 1, getLogs: 1, classList: 1 };
+var SAFE_RETRY = { boot: 1, studentLogin: 1, staffLogin: 1, me: 1, logout: 1, studentHome: 1, classOverview: 1, studentDetail: 1, rosterForMatch: 1, listPrograms: 1, programParticipants: 1, programRecords: 1, staffAlerts: 1, listReports: 1, exportClass: 1, myVolunteer: 1, classVolunteer: 1, listStaff: 1, getSettings: 1, getLogs: 1, classList: 1 };
 var RETRY_WAIT = [1500, 3000, 5000, 8000];
 function transientErr(msg) { var e = new Error(msg); e.transient = true; return e; }
 function retryLater(action, data, tries) {
@@ -1813,6 +1982,7 @@ function afterLogin(r) {
 }
 
 function enterApp() {
+  S.myVol = null; S.myVolBusy = false; S.vol = null; S.volImp = null; S.volOpen = {}; S.volRoster = null;
   call('me').then(function (r) {
     S.user = r.user; S.settings = r.settings;
     if (S.user.mustChange) { S.view = 'mustChange'; render(); return; }
@@ -1830,6 +2000,7 @@ ACT.logout = function () {
   call('logout').catch(function () {}).then(function () {
     if (t) store('ak_token', null);
     S.token = null; S.user = null; S.form = {}; S.home = null; S.overview = null; S.detail = null; S.upload = null; S.programs = null; S.pgGrade = null; S.pgArea = ''; S.cls = null;
+    S.myVol = null; S.vol = null; S.volImp = null; S.volOpen = {}; S.volRoster = null;
     S.view = 'login'; render();
   });
 };
@@ -1884,10 +2055,11 @@ function viewStudent() {
   var tabs = '<div class="tabs"><button class="tab ' + (S.stab === 'acts' ? 'on' : '') + '" data-act="stab" data-v="acts">내 활동 확인<span class="cnt">' + total + '</span></button>'
     + '<button class="tab ' + (S.stab === 'school' ? 'on' : '') + '" data-act="stab" data-v="school">학교 활동 목록<span class="cnt">' + cat.filter(function (p) { return p.joined; }).length + '/' + cat.length + '</span></button>'
     + '<button class="tab ' + (S.stab === 'career' ? 'on' : '') + '" data-act="stab" data-v="career">진로희망' + (careerAlert ? '<span class="cnt alert">확인</span>' : '') + '</button>'
-    + '<button class="tab ' + (S.stab === 'drafts' ? 'on' : '') + '" data-act="stab" data-v="drafts">생기부 기재안 확인' + (pendingDrafts ? '<span class="cnt alert">' + pendingDrafts + '</span>' : '') + '</button></div>';
+    + '<button class="tab ' + (S.stab === 'drafts' ? 'on' : '') + '" data-act="stab" data-v="drafts">생기부 기재안 확인' + (pendingDrafts ? '<span class="cnt alert">' + pendingDrafts + '</span>' : '') + '</button>'
+    + '<button class="tab ' + (S.stab === 'vol' ? 'on' : '') + '" data-act="stab" data-v="vol">봉사활동' + (S.myVol ? '<span class="cnt">' + S.myVol.rows.length + '</span>' : '') + '</button></div>';
   var head = '<div class="row" style="margin-bottom:12px"><div><div class="muted small">' + esc(st.grade) + '학년 ' + esc(st.cls) + '반 ' + esc(st.num) + '번</div><div style="font-size:20px;font-weight:700">' + esc(st.sid) + ' ' + esc(st.name) + '</div></div>'
     + '<button class="btn sm right" data-act="reloadHome">↻ 새로고침</button></div>';
-  var body = S.stab === 'drafts' ? studentDrafts(d) : S.stab === 'career' ? studentCareer(d) : S.stab === 'school' ? studentSchool(d) : studentActs(d, { total: total, ok: ok, issue: issue, sel: sel });
+  var body = S.stab === 'vol' ? studentVolunteer() : S.stab === 'drafts' ? studentDrafts(d) : S.stab === 'career' ? studentCareer(d) : S.stab === 'school' ? studentSchool(d) : studentActs(d, { total: total, ok: ok, issue: issue, sel: sel });
   return '<div class="wrap">' + head + tabs + body + '</div>';
 }
 
@@ -2055,7 +2227,7 @@ ACT.joinReport = function (el) {
 function findAct(id) { return S.home.activities.filter(function (a) { return a.recId === id; })[0]; }
 ACT.stab = function (el) { S.stab = el.dataset.v; store('ak_stab', S.stab); render(); };
 ACT.areaFilter = function (el) { S.areaFilter = el.dataset.v; render(); };
-ACT.reloadHome = function () { call('studentHome').then(function (r) { S.home = r; S.settings = r.settings; render(); toast('최신 내용으로 불러왔어요.'); }).catch(fail); };
+ACT.reloadHome = function () { if (S.myVol) { S.myVol = null; if (S.stab === 'vol') loadMyVol(); } call('studentHome').then(function (r) { S.home = r; S.settings = r.settings; render(); toast('최신 내용으로 불러왔어요.'); }).catch(fail); };
 ACT.openNote = function (el) { S.form['open_' + el.dataset.id] = true; render(); };
 ACT.stuCheck = function (el) {
   var a = findAct(el.dataset.id); if (!a) return;
@@ -2295,7 +2467,7 @@ ACT.stuCareerSave = function () {
 /* ===================== 교사 · 관리자 화면 ===================== */
 function isAdmin() { return S.user && S.user.role === 'admin'; }
 function staffTabs() {
-  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['byprog', '활동별 보기'], ['reports', '참여 신고'], ['career', '진로희망'], ['bulk', '엑셀 한 번에 올리기'], ['accounts', '학생 계정'], ['programs', '프로그램']];
+  var t = [['overview', '학급 현황'], ['upload', '활동 자료 올리기'], ['byprog', '활동별 보기'], ['reports', '참여 신고'], ['career', '진로희망'], ['vol', '봉사활동'], ['bulk', '엑셀 한 번에 올리기'], ['accounts', '학생 계정'], ['programs', '프로그램']];
   if (isAdmin()) t.push(['staff', '교사 계정'], ['settings', '설정'], ['logs', '접속 기록']);
   return t;
 }
@@ -2314,6 +2486,7 @@ function viewStaff() {
   else if (S.tab === 'reports') body = viewReports();
   else if (S.tab === 'bulk') body = viewBulk();
   else if (S.tab === 'career') body = viewCareer();
+  else if (S.tab === 'vol') body = viewVolunteer();
   else if (S.tab === 'accounts') body = viewAccounts();
   else if (S.tab === 'programs') body = viewPrograms();
   else if (S.tab === 'staff') body = viewStaffAccounts();
@@ -2360,6 +2533,7 @@ ACT.stafftab = function (el) {
   if (t === 'reports') loadReports();
   if (t === 'bulk') { if (!S.overview) loadOverview(); }
   if (t === 'career') loadOverview();
+  if (t === 'vol') loadVol();
   if (t === 'accounts') loadOverview();
   if (t === 'programs') loadPrograms();
   if (t === 'staff') loadStaff();
@@ -2368,8 +2542,8 @@ ACT.stafftab = function (el) {
 };
 
 function clsParam() { return S.cls ? { grade: S.cls.grade, cls: S.cls.cls } : {}; }
-function classPicker(onChange) {
-  var o = S.overview;
+function classPicker(onChange, src) {
+  var o = src || S.overview;
   if (!isAdmin() || !o || !o.classes || !o.classes.length) return o ? '<span class="badge pri">' + esc(o.grade) + '학년 ' + esc(o.cls) + '반</span>' : '';
   return '<select class="inp" style="width:auto" data-change="' + onChange + '">' + o.classes.map(function (c) {
     var v = c.grade + '-' + c.cls;
@@ -2839,6 +3013,330 @@ function downloadInitList(list) {
   }).catch(fail);
 }
 
+/* ── 봉사활동 실적 ── */
+// 학생: 나이스와 같은 표(일자 또는 기간 · 장소 또는 주관기관명 · 활동 내용 · 시간 · 누계시간), 보기만
+function fmtH(x) { return String(Math.round((+x || 0) * 100) / 100); }
+function volTable(rows, opts) {
+  opts = opts || {};
+  var ys = {};
+  rows.forEach(function (r) { ys[AK.volYear(r.date) || '-'] = 1; });
+  var multi = Object.keys(ys).length > 1, cols = opts.staff ? 6 : 5, curY = null;
+  var h = '<div class="tbl-wrap"><table class="t vol-t"><thead><tr><th class="nowrap">일자 또는 기간</th><th>장소 또는 주관기관명</th><th>활동 내용</th><th class="c">시간</th><th class="c nowrap">누계시간</th>' + (opts.staff ? '<th></th>' : '') + '</tr></thead><tbody>';
+  rows.forEach(function (r) {
+    var y = AK.volYear(r.date) || '-';
+    if (multi && y !== curY) {
+      curY = y;
+      var inY = rows.filter(function (z) { return (AK.volYear(z.date) || '-') === y; }), hy = 0;
+      inY.forEach(function (z) { hy += +z.hours || 0; });
+      h += '<tr class="vol-yr"><td colspan="' + cols + '">' + (y === '-' ? '날짜를 알 수 없는 기록' : esc(y) + '학년도') + ' · ' + inY.length + '건 · ' + fmtH(hy) + '시간</td></tr>';
+    }
+    var marks = opts.marks ? (r.auto ? ' <span class="xs muted" title="누계가 적혀 있지 않아 앞 줄 누계에 시간을 더해 계산했어요">(계산)</span>' : '') + (r.odd ? ' <span class="badge warn" title="앞 줄 누계에 이 줄 시간을 더한 값과 달라요. 나이스와 같은지 확인해 주세요">확인</span>' : '') : '';
+    h += '<tr><td class="nowrap vd" data-l="일자">' + esc(r.date || '-') + '</td><td class="vp" data-l="장소">' + esc(r.place || '-') + '</td><td class="vx" data-l="활동 내용">' + esc(r.content) + '</td>'
+      + '<td class="c vh" data-l="시간">' + (r.hours !== '' ? esc(r.hours) : (r.rawHours ? '<span class="err" title="숫자로 읽지 못해 빈칸으로 저장돼요">' + esc(r.rawHours) + '</span>' : '-')) + '</td>'
+      + '<td class="c vc" data-l="누계">' + esc(r.shown) + marks + '</td>'
+      + (opts.staff ? '<td class="nowrap"><button class="btn sm ghost" data-act="volEdit" data-id="' + esc(r.volId) + '" data-sid="' + esc(opts.sid) + '">고치기</button><button class="btn sm ghost" data-act="volDel" data-id="' + esc(r.volId) + '" data-sid="' + esc(opts.sid) + '">지우기</button></td>' : '')
+      + '</tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function loadMyVol() {
+  if (S.myVolBusy) return;
+  S.myVolBusy = true;
+  call('myVolunteer').then(function (r) { S.myVol = r; S.myVolBusy = false; render(); }).catch(function (e) { S.myVolBusy = false; fail(e); });
+}
+function studentVolunteer() {
+  var v = S.myVol;
+  if (!v) { if (!S.myVolBusy) setTimeout(loadMyVol, 0); return '<div class="empty">불러오는 중…</div>'; }
+  var html = '<div class="note" style="margin-bottom:12px">🤝 학교생활기록부에 올라간 <b>봉사활동 실적</b>이에요. 빠진 활동이 있거나 날짜·시간이 다르면 <b>담임선생님께 말씀드려</b> 주세요. (이 화면에서는 고칠 수 없어요)</div>';
+  if (!v.rows.length) return html + '<div class="card empty">아직 올라온 봉사활동 기록이 없어요.</div>';
+  var rows = AK.volCum(AK.volSort(v.rows)), sm = AK.volSum(rows);
+  html += '<div class="sumbar" style="margin-bottom:12px"><div class="sum"><div class="k">봉사활동</div><div class="v">' + sm.n + '<span class="small">건</span></div></div>'
+    + '<div class="sum"><div class="k">시간 합계</div><div class="v">' + esc(sm.hours) + '<span class="small">시간</span></div></div>'
+    + '<div class="sum"><div class="k">누계시간</div><div class="v">' + esc(sm.cum) + '<span class="small">시간</span></div></div></div>';
+  if (sm.cum !== sm.hours) html += '<div class="xs muted" style="margin:-4px 0 8px">누계시간에는 이 목록보다 앞서 쌓인 시간이 들어 있을 수 있어요.</div>';
+  html += volTable(rows, {});
+  if (v.updatedAt) html += '<div class="xs muted" style="margin-top:8px">마지막으로 올린 날: ' + esc(fmtDT(v.updatedAt).slice(0, 10)) + '</div>';
+  return html;
+}
+
+// 담임·관리자: 학급 학생별 봉사활동
+function loadVol() {
+  return call('classVolunteer', clsParam()).then(function (r) { S.vol = r; S.cls = { grade: r.grade, cls: r.cls }; render(); }).catch(fail);
+}
+function volStu(sid) { return S.vol && S.vol.students.filter(function (x) { return x.sid === sid; })[0]; }
+ACT.reloadVol = function () { loadVol(); };
+ACT.pickClassVol = function (el) { var p = el.value.split('-'); S.cls = { grade: p[0], cls: p[1] }; S.volOpen = {}; S.volImp = null; loadVol(); };
+ACT.volToggle = function (el) { S.volOpen = S.volOpen || {}; var k = el.dataset.sid; S.volOpen[k] = !S.volOpen[k]; render(); };
+function viewVolunteer() {
+  var o = S.vol;
+  if (!o) return '<div class="empty">불러오는 중…</div>';
+  var studs = o.students, has = studs.filter(function (x) { return x.rows.length; }).length;
+  var html = '<div class="row" style="margin-bottom:12px">' + classPicker('pickClassVol', o) + '<span class="muted small">' + studs.length + '명 · 기록이 있는 학생 ' + has + '명</span>'
+    + '<button class="btn sm right" data-act="volTemplate">⬇ 봉사활동 입력 양식(엑셀)</button><button class="btn sm" data-act="reloadVol">↻ 새로고침</button></div>';
+  if (!studs.length) return html + '<div class="card empty">이 학급에 등록된 학생이 없습니다. [학생 계정] 탭에서 명렬표를 올려 주세요.</div>';
+  html += '<div class="note" style="margin-bottom:10px">학생은 로그인해서 <b>[봉사활동]</b> 탭에서 자기 봉사활동 실적(일자 또는 기간·장소 또는 주관기관명·활동 내용·시간·누계시간)을 봅니다. 학생은 보기만 하고 고칠 수 없어요.<br>'
+    + '나이스에서 내려받은 <b>봉사활동 엑셀</b>을 그대로 올리거나, <b>[봉사활동 입력 양식]</b>에 적어 올리면 학생별로 들어갑니다. 같은 파일을 다시 올려도 기록이 두 번 들어가지 않아요.</div>'
+    + '<label class="drop" id="volDrop" style="padding:12px;margin-bottom:8px"><input type="file" accept=".xlsx,.xls,.xlsm,.csv" multiple data-change="volPick" style="display:none"><b>📥 봉사활동 엑셀을 여기에 끌어다 놓거나 눌러서 선택</b> <span class="muted small">— 여러 파일도 한 번에, 저장 전에 확인해요</span></label>'
+    + '<details style="margin-bottom:10px"' + (fv('volPaste') ? ' open' : '') + '><summary class="small">📋 엑셀·나이스 화면에서 복사해 붙여넣기</summary><textarea class="inp" style="min-height:90px;margin-top:6px" data-bind="volPaste" placeholder="머리글 줄(일자 또는 기간, 장소 또는 주관기관명, 활동 내용, 시간, 누계시간)까지 함께 복사해 붙여 넣으세요. 학번·이름 칸이 없으면 다음 단계에서 학생을 고릅니다.">' + esc(fv('volPaste')) + '</textarea>'
+    + '<div class="row" style="margin-top:6px"><button class="btn sm primary" data-act="volPasteApply">읽기</button></div></details>';
+  if (S.volImp) html += volImpHtml();
+  var open = S.volOpen || {};
+  html += '<div class="tbl-wrap"><table class="t"><thead><tr><th class="c">번호</th><th>학번</th><th>이름</th><th class="c">기록</th><th class="c">시간 합계</th><th class="c">누계</th><th>마지막 활동</th><th></th></tr></thead><tbody>';
+  studs.forEach(function (x) {
+    var rows = AK.volCum(AK.volSort(x.rows)), sm = AK.volSum(rows), odd = rows.filter(function (r) { return r.odd; }).length;
+    var dated = rows.filter(function (r) { return AK.volDateKey(r.date); }), last = dated[dated.length - 1];
+    var on = !!open[x.sid];
+    html += '<tr class="click" data-act="volToggle" data-sid="' + esc(x.sid) + '"><td class="c">' + esc(x.num) + '</td><td>' + esc(x.sid) + '</td><td class="nowrap"><b>' + esc(x.name) + '</b></td>'
+      + '<td class="c">' + (sm.n ? sm.n + '건' : '<span class="st-mute">-</span>') + '</td>'
+      + '<td class="c">' + (sm.n ? esc(sm.hours) + '시간' : '<span class="st-mute">-</span>') + '</td>'
+      + '<td class="c nowrap">' + (sm.n ? '<b>' + esc(sm.cum) + '</b>시간' + (odd ? ' <span class="badge warn" title="앞 줄 누계와 이어지지 않는 줄이 있어요">확인</span>' : '') : '<span class="st-mute">-</span>') + '</td>'
+      + '<td class="small">' + (last ? esc(last.date) + ' ' + esc(last.content.length > 24 ? last.content.slice(0, 24) + '…' : last.content) : '') + '</td>'
+      + '<td class="c nowrap"><button class="btn sm ghost" data-act="volToggle" data-sid="' + esc(x.sid) + '">' + (on ? '접기 ▴' : sm.n ? '보기 ▾' : '+ 넣기') + '</button></td></tr>';
+    if (on) {
+      html += '<tr class="vol-open"><td colspan="8"><div class="row" style="margin-bottom:8px"><b>' + esc(x.sid) + ' ' + esc(x.name) + '</b><span class="muted small">' + (sm.n ? sm.n + '건 · ' + sm.hours + '시간 · 누계 ' + sm.cum + '시간' : '아직 기록이 없어요') + '</span>'
+        + '<button class="btn sm right" data-act="volAdd" data-sid="' + esc(x.sid) + '">+ 한 줄 더하기</button>' + (sm.n ? '<button class="btn sm ghost" data-act="volDelAll" data-sid="' + esc(x.sid) + '">모두 지우기</button>' : '') + '</div>'
+        + (sm.n ? volTable(rows, { staff: true, marks: true, sid: x.sid }) : '') + '</td></tr>';
+    }
+  });
+  return html + '</tbody></table></div>';
+}
+
+// 파일·붙여넣기 읽기 → 미리 보기
+function volRoster() {
+  if (S.volRoster) return Promise.resolve(S.volRoster);
+  return call('rosterForMatch', { light: true }).then(function (r) { S.volRoster = r; return r; });
+}
+function volRead(tables, names) {
+  return volRoster().then(function (ro) {
+    var res = AK.volParse(tables, AK.buildIndex(ro.students), { grade: S.vol ? S.vol.grade : '', cls: S.vol ? S.vol.cls : '' });
+    S.volImp = { files: names, res: res, assign: {}, mode: 'add', open: {} };
+    render();
+  });
+}
+function volFiles(list) {
+  var files = Array.prototype.slice.call(list || []);
+  if (!files.length) return;
+  var ok = files.filter(function (f) { return /\.(xlsx|xls|xlsm|csv)$/i.test(f.name); });
+  if (ok.length < files.length) toast('엑셀(xlsx, xls)·csv 파일만 읽어요: ' + files.filter(function (f) { return ok.indexOf(f) < 0; }).map(function (f) { return f.name; }).join(', '), 'err');
+  if (!ok.length) return;
+  S.volImp = { busy: true, files: ok.map(function (f) { return f.name; }) };
+  render();
+  Promise.all(ok.map(function (f) {
+    return fileToTables(f).then(function (ts) { return ts.filter(function (t) { return !t.hidden; }).map(function (t) { return { rows: t, name: t.sheetName, file: f.name }; }); });
+  })).then(function (all) {
+    return volRead([].concat.apply([], all), ok.map(function (f) { return f.name; }));
+  }).catch(function (e) { S.volImp = null; render(); toast('파일을 읽지 못했습니다: ' + ((e && e.message) || e), 'err'); });
+}
+ACT.volPick = function (el) { var fs = el.files; volFiles(fs); el.value = ''; };
+ACT.volPasteApply = function () {
+  var t = fv('volPaste');
+  if (!t.trim()) return toast('붙여넣은 내용이 없습니다.', 'err');
+  var rows = t.split(/\r?\n/).map(function (l) { return l.split('\t'); });
+  volRead([{ rows: rows, name: '붙여넣기', file: '붙여넣기' }], ['붙여넣기']).then(function () { S.form.volPaste = ''; render(); }).catch(fail);
+};
+ACT.volImpClear = function () { S.volImp = null; render(); };
+ACT.volMode = function (el) { if (S.volImp) { S.volImp.mode = el.value === 'replace' ? 'replace' : 'add'; render(); } };
+ACT.volAssign = function (el) { if (S.volImp) { S.volImp.assign[el.dataset.g] = el.value; render(); } };
+ACT.volImpOpen = function (el) { var U = S.volImp; if (U) { U.open[el.dataset.sid] = !U.open[el.dataset.sid]; render(); } };
+function volImpStudent(it) {
+  if (it.student) return it.student;
+  var sid = S.volImp.assign[it.gkey];
+  return sid ? (S.volRoster.students.filter(function (s) { return s.sid === sid; })[0] || null) : null;
+}
+function volOutScope(st) { return !isAdmin() && S.user && (String(st.grade) !== String(S.user.grade) || String(st.cls) !== String(S.user.cls)); }
+var VOL_HOW = { sid: '학번', gcn: '학년·반·번호', name: '이름', title: '표 위 제목 줄', sheet: '시트 이름', file: '파일 이름', pick: '직접 고름' };
+function volImpHtml() {
+  var U = S.volImp;
+  if (U.busy) return '<div class="card" style="margin-bottom:12px">📄 ' + esc(U.files.join(', ')) + ' 읽는 중…</div>';
+  var res = U.res, items = res.items, st = res.stats;
+  var head = '<div class="card vol-imp" style="margin-bottom:12px"><div class="row" style="margin-bottom:8px"><b>📥 읽은 봉사활동 확인</b><span class="muted small">' + esc(U.files.join(', ')) + '</span><button class="btn sm ghost right" data-act="volImpClear">✕ 닫기</button></div>';
+  if (!items.length) {
+    return head + '<div class="err">봉사활동 표를 찾지 못했어요.</div><div class="small muted" style="margin-top:6px">머리글 줄에 <b>일자 또는 기간 · 장소 또는 주관기관명 · 활동 내용 · 시간 · 누계시간</b> 같은 칸 이름이 있어야 해요(활동 내용과, 일자나 시간 칸은 꼭 있어야 함). [봉사활동 입력 양식]을 내려받아 같은 모양으로 맞춰 보세요.</div></div>';
+  }
+  var per = {}, order = [], groups = {}, gorder = [];
+  items.forEach(function (it) {
+    var s = volImpStudent(it);
+    if (!s) { if (!groups[it.gkey]) { groups[it.gkey] = []; gorder.push(it.gkey); } groups[it.gkey].push(it); return; }
+    if (!per[s.sid]) { per[s.sid] = { st: s, items: [], how: '' }; order.push(s.sid); }
+    per[s.sid].items.push(it);
+    if (!per[s.sid].how) per[s.sid].how = it.student ? (it.how === 'carry' ? '' : it.how) : 'pick';
+  });
+  var inRows = 0, outN = 0, outRows = 0, hrs = 0;
+  order.forEach(function (sid) { var p = per[sid]; if (volOutScope(p.st)) { outN++; outRows += p.items.length; } else { inRows += p.items.length; p.items.forEach(function (it) { hrs += +it.hours || 0; }); } });
+  var missRows = gorder.reduce(function (s, k) { return s + groups[k].length; }, 0);
+  var html = head + '<div class="sumbar" style="margin-bottom:10px"><div class="sum"><div class="k">저장할 줄</div><div class="v">' + inRows + '</div></div><div class="sum"><div class="k">학생</div><div class="v">' + (order.length - outN) + '<span class="small">명</span></div></div>'
+    + '<div class="sum"><div class="k">시간 합계</div><div class="v">' + fmtH(hrs) + '<span class="small">시간</span></div></div>'
+    + (missRows ? '<div class="sum" style="border-color:#f3d9ab;background:var(--warnSoft)"><div class="k">학생을 못 찾은 줄</div><div class="v">' + missRows + '</div></div>' : '') + '</div>';
+  var notes = [];
+  if (st.example) notes.push('예시 줄 ' + st.example + '개는 읽지 않았어요.');
+  if (st.total) notes.push('합계 줄 ' + st.total + '개는 읽지 않았어요.');
+  if (st.incomplete) notes.push('활동 내용이나 일자·시간이 빠진 줄 ' + st.incomplete + '개는 읽지 않았어요.');
+  if (st.badHours) notes.push('<span class="err">시간을 숫자로 읽지 못한 줄 ' + st.badHours + '개</span> — 시간 칸이 빈 채로 저장돼요. 파일에서 고친 뒤 다시 올리면 바로잡혀요.');
+  if (outN) notes.push('<span class="err">다른 반 학생 ' + outN + '명(' + outRows + '줄)</span>은 저장되지 않아요. 담임 반 학생만 저장할 수 있어요.');
+  if (notes.length) html += '<div class="small" style="margin-bottom:10px">' + notes.map(function (x) { return '· ' + x; }).join('<br>') + '</div>';
+  // 학생을 못 찾은 묶음: 선생님이 고름
+  if (gorder.length) {
+    var roster = (S.vol ? S.vol.students : []);
+    html += '<div class="note warn" style="margin-bottom:10px"><b>누구의 기록인지 골라 주세요.</b> 고르지 않으면 저장하지 않아요.' + gorder.map(function (k) {
+      var g = groups[k], f = g[0], cur = U.assign[k] || '';
+      var opts = (f.options || []).slice();
+      roster.forEach(function (x) { if (!opts.some(function (o) { return o.sid === x.sid; })) opts.push(x); });
+      var label = f.idText ? '문서의 학생: <b>' + esc(f.idText) + '</b>' : '학번·이름 칸이 없는 표';
+      return '<div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="small">' + (f.table && f.table !== '붙여넣기' ? esc(f.table) + ' · ' : '') + label + ' · ' + g.length + '줄 (' + esc(f.date) + ' ' + esc(f.content.slice(0, 20)) + (g.length > 1 ? ' 등' : '') + ')' + (f.hint ? ' <span class="xs muted">— ' + esc(f.hint) + '</span>' : '') + '</span>'
+        + '<select class="inp" style="width:auto;margin-left:auto" data-change="volAssign" data-g="' + esc(k) + '"><option value="">학생 고르기 (저장 안 함)</option>' + opts.map(function (o) { return '<option value="' + esc(o.sid) + '"' + (o.sid === cur ? ' selected' : '') + '>' + esc(o.sid + ' ' + o.name) + '</option>'; }).join('') + '</select></div>';
+    }).join('') + '</div>';
+  }
+  if (order.length) {
+    html += '<div class="tbl-wrap" style="margin-bottom:10px"><table class="t"><thead><tr><th>학번</th><th>이름</th><th class="c">줄</th><th class="c">시간 합계</th><th class="c">파일의 누계</th><th>학생을 찾은 곳</th><th></th></tr></thead><tbody>';
+    order.forEach(function (sid) {
+      var p = per[sid], rows = AK.volCum(AK.volSort(p.items)), sm = AK.volSum(rows), odd = rows.filter(function (r) { return r.odd; }).length, out = volOutScope(p.st);
+      html += '<tr' + (out ? ' style="opacity:.55"' : '') + '><td>' + esc(p.st.sid) + '</td><td class="nowrap"><b>' + esc(p.st.name) + '</b>' + (out ? ' <span class="badge bad">다른 반 · 저장 안 됨</span>' : '') + '</td><td class="c">' + sm.n + '</td><td class="c">' + esc(sm.hours) + '</td>'
+        + '<td class="c">' + (p.items.some(function (it) { return it.cum !== ''; }) ? esc(sm.cum) : '<span class="st-mute" title="파일에 누계시간 칸이 없어요. 저장하면 앞 줄 누계에 더해 계산해요">없음</span>') + (odd ? ' <span class="badge warn" title="앞 줄 누계와 이어지지 않는 줄이 있어요">확인 ' + odd + '</span>' : '') + '</td><td class="small muted">' + esc(VOL_HOW[p.how] || p.how || '') + '</td>'
+        + '<td class="c"><button class="btn sm ghost" data-act="volImpOpen" data-sid="' + esc(sid) + '">' + (U.open[sid] ? '접기 ▴' : '줄 보기 ▾') + '</button></td></tr>';
+      if (U.open[sid]) html += '<tr class="vol-open"><td colspan="7">' + volTable(rows, { marks: true }) + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  }
+  var m = U.mode || 'add';
+  html += '<div class="stack small" style="margin-bottom:10px">'
+    + '<label class="row" style="align-items:flex-start;gap:6px"><input type="radio" name="volMode" value="add" data-change="volMode"' + (m === 'add' ? ' checked' : '') + '><span><b>더하기</b> — 새 기록은 넣고, 이미 있는 기록(같은 날짜·같은 활동 내용)은 시간·장소·누계를 고쳐요. <b>예전 기록은 지우지 않아요.</b></span></label>'
+    + '<label class="row" style="align-items:flex-start;gap:6px"><input type="radio" name="volMode" value="replace" data-change="volMode"' + (m === 'replace' ? ' checked' : '') + '><span><b>바꾸기</b> — 이 파일에 나온 학생은 <b>파일 내용과 똑같이</b> 맞춰요. 파일에 없는 그 학생의 예전 기록은 지워져요. (나이스에서 학생 기록 전체를 다시 내려받았을 때)</span></label></div>'
+    + '<div class="row"><button class="btn primary" data-act="volImpSave"' + (U.saving || !inRows ? ' disabled' : '') + '>' + (U.saving ? '저장하는 중…' : '저장하기 (' + (order.length - outN) + '명 · ' + inRows + '줄)') + '</button><button class="btn" data-act="volImpClear">취소</button></div>';
+  return html + '</div>';
+}
+function volImpRows() {
+  var out = [];
+  S.volImp.res.items.forEach(function (it) {
+    var s = volImpStudent(it);
+    if (!s || volOutScope(s)) return;
+    out.push({ sid: s.sid, date: it.date, place: it.place, content: it.content, hours: it.hours, cum: it.cum });
+  });
+  return out;
+}
+ACT.volImpSave = function () {
+  var U = S.volImp;
+  if (!U || U.saving || U.busy) return;
+  var rows = volImpRows(), mode = U.mode === 'replace' ? 'replace' : 'add', src = U.files.join(', ').slice(0, 100);
+  if (!rows.length) return toast('저장할 줄이 없어요. 학생을 고르거나 파일을 확인해 주세요.', 'err');
+  U.saving = true; render();
+  var done = function () { if (S.volImp === U) { U.saving = false; render(); } };
+  call('saveVolunteer', { rows: rows, mode: mode, source: src, dry: true }).then(function (p) {
+    if (!p.added && !p.updated && !p.removed) {
+      done();
+      return infoBox('바뀔 내용이 없어요', '<div>읽은 ' + p.same + '줄이 모두 이미 저장된 기록과 같아요.' + (p.skipped ? '<br>저장하지 않는 줄 ' + p.skipped + '줄(다른 반이거나 명렬표에 없는 학번)' : '') + '</div>');
+    }
+    var msg = '봉사활동 기록을 저장할까요?\n\n· 학생 ' + p.students + '명\n· 새로 넣을 기록 ' + p.added + '줄\n· 고칠 기록 ' + p.updated + '줄 (시간·장소·누계 등)\n· 이미 같아서 그대로 둘 기록 ' + p.same + '줄'
+      + (mode === 'replace' ? '\n· 지울 예전 기록 ' + p.removed + '줄 (파일에 없는 그 학생의 기록)' : '')
+      + (p.skipped ? '\n· 저장하지 않는 줄 ' + p.skipped + '줄 (다른 반이거나 명렬표에 없는 학번' + (p.skippedSids.length ? ': ' + p.skippedSids.join(', ') : '') + ')' : '')
+      + (p.bad ? '\n· 읽을 수 없어 빼는 줄 ' + p.bad + '줄' : '') + '\n\n학생 화면에 바로 보여요.';
+    return confirmBox(msg, mode === 'replace' && p.removed ? '지우고 저장' : '저장', mode === 'replace' && p.removed > 0).then(function (yes) {
+      if (!yes) return done();
+      return call('saveVolunteer', { rows: rows, mode: mode, source: src }).then(function (r) {
+        if (S.volImp === U) S.volImp = null;
+        toast('저장했어요. 새 기록 ' + r.added + '줄 · 고친 기록 ' + r.updated + '줄' + (r.removed ? ' · 지운 기록 ' + r.removed + '줄' : '') + (r.same ? ' · 같음 ' + r.same + '줄' : ''), 'ok');
+        loadVol();
+      });
+    });
+  }).catch(function (e) { done(); fail(e); });
+};
+
+// 다른 올리기 칸에 봉사활동 실적 파일을 올렸을 때: 알아보고 [봉사활동] 탭으로 넘김
+// 나이스 봉사활동 실적에만 있는 칸(누계시간, 또는 '장소 또는 주관기관명'과 시간)이 있어야 봉사활동 표로 봄(주관 부서·일자·활동 내용만 있는 활동 자료는 그대로 활동 자료)
+function volStrong(rows) {
+  for (var i = 0; i < Math.min((rows || []).length, 25); i++) {
+    var cells = (rows[i] || []).map(function (c) { return AK.normCell(c); }), h = AK.volHeader(cells);
+    if (h) return h.col.vcum != null || (h.col.vhours != null && h.col.vplace != null && /장소/.test(cells[h.col.vplace]) && /주관/.test(cells[h.col.vplace]));
+  }
+  return false;
+}
+function volRedirectNote(list, dismissAct) {
+  if (!list || !list.length) return '';
+  return '<div class="note" style="margin-top:14px">🤝 <b>' + esc(list.map(function (d) { return d.name; }).join(', ')) + '</b>: <b>봉사활동 실적</b> 표예요. 여기서는 읽지 않았어요. '
+    + '[봉사활동] 탭에서 올리면 학생 화면의 [봉사활동]에 나이스처럼(일자·장소·활동 내용·시간·누계시간) 보여요.'
+    + '<div class="row" style="margin-top:6px"><button class="btn sm primary" data-act="volGo" data-from="' + dismissAct + '">봉사활동 탭에서 올리기 →</button><button class="btn sm" data-act="volGoDismiss" data-from="' + dismissAct + '">닫기</button></div></div>';
+}
+function volGoList(from) { return from === 'smart' ? (S.smart && S.smart.vol) || [] : (S.upload && S.upload.volDocs) || []; }
+function volGoClear(from) { if (from === 'smart') { if (S.smart) S.smart.vol = []; } else if (S.upload) S.upload.volDocs = []; }
+ACT.volGoDismiss = function (el) { volGoClear(el.dataset.from); render(); };
+ACT.volGo = function (el) {
+  var list = volGoList(el.dataset.from).slice();
+  if (!list.length) return;
+  volGoClear(el.dataset.from);
+  var names = list.map(function (d) { return d.name; });
+  S.tab = 'vol'; S.volImp = { busy: true, files: names }; render();
+  var reads = list.map(function (d) {
+    if (d.file && /\.(xlsx|xls|xlsm|csv)$/i.test(d.file.name)) return fileToTables(d.file).then(function (ts) { return ts.filter(function (t) { return !t.hidden; }).map(function (t) { return { rows: t, name: t.sheetName, file: d.name }; }); });
+    return Promise.resolve(d.tables || []);
+  });
+  Promise.all([loadVol()].concat(reads)).then(function (r) { return volRead([].concat.apply([], r.slice(1)), names); })
+    .catch(function (e) { S.volImp = null; render(); fail(e); });
+};
+
+// 한 줄 더하기·고치기·지우기
+function volEditModal(sid, r) {
+  var x = volStu(sid);
+  if (!x) return;
+  var v = function (k) { return esc(r ? r[k] || '' : ''); };
+  openModal({
+    title: (r ? '봉사활동 고치기' : '봉사활동 한 줄 더하기') + ' — ' + x.sid + ' ' + x.name,
+    body: '<div class="stack">'
+      + '<div><label class="f">일자 또는 기간</label><input class="inp" name="date" value="' + v('date') + '" placeholder="예: 2026.03.13. 또는 2026.03.13.~2026.03.15."></div>'
+      + '<div><label class="f">장소 또는 주관기관명</label><input class="inp" name="place" value="' + v('place') + '" placeholder="예: (학교)백송고등학교"></div>'
+      + '<div><label class="f">활동 내용</label><input class="inp" name="content" value="' + v('content') + '" placeholder="예: (자율·자치활동) 학교주변 정화활동"></div>'
+      + '<div class="grid2"><div><label class="f">시간</label><input class="inp" name="hours" inputmode="decimal" value="' + v('hours') + '" placeholder="예: 1"></div>'
+      + '<div><label class="f">누계시간 (비우면 앞 줄에 더해 계산)</label><input class="inp" name="cum" inputmode="decimal" value="' + v('cum') + '"></div></div></div>',
+    buttons: [{ label: '취소', value: null }, { label: '저장', value: true, primary: true }],
+    onOk: function (f) {
+      if (!String(f.content || '').trim()) return '활동 내용을 적어 주세요.';
+      var d = { date: f.date, place: f.place, content: f.content, hours: f.hours, cum: f.cum };
+      if (r) d.volId = r.volId; else d.sid = sid;
+      return call('editVolunteer', d).then(function () { toast('저장했어요. 학생 화면에 바로 보여요.', 'ok'); S.volOpen = S.volOpen || {}; S.volOpen[sid] = true; return loadVol(); });
+    },
+  });
+}
+ACT.volAdd = function (el) { volEditModal(el.dataset.sid, null); };
+ACT.volEdit = function (el) { var x = volStu(el.dataset.sid); var r = x && x.rows.filter(function (z) { return z.volId === el.dataset.id; })[0]; if (r) volEditModal(x.sid, r); };
+ACT.volDel = function (el) {
+  var x = volStu(el.dataset.sid), r = x && x.rows.filter(function (z) { return z.volId === el.dataset.id; })[0];
+  if (!r) return;
+  confirmBox(x.sid + ' ' + x.name + '\n' + r.date + ' ' + r.content + ' (' + (r.hours || '-') + '시간)\n\n이 봉사활동 기록 한 줄을 지울까요?', '지우기', true).then(function (y) {
+    if (!y) return;
+    return call('deleteVolunteer', { volId: r.volId }).then(function () { toast('지웠어요.', 'ok'); loadVol(); });
+  }).catch(fail);
+};
+ACT.volDelAll = function (el) {
+  var x = volStu(el.dataset.sid);
+  if (!x) return;
+  confirmBox(x.sid + ' ' + x.name + ' 학생의 봉사활동 기록 ' + x.rows.length + '줄을 모두 지울까요?\n학생 화면에서도 사라집니다.', '모두 지우기', true).then(function (y) {
+    if (!y) return;
+    return call('deleteVolunteer', { sid: x.sid, all: true }).then(function (r) { toast(r.removed + '줄을 지웠어요.', 'ok'); loadVol(); });
+  }).catch(fail);
+};
+ACT.volTemplate = function () {
+  if (window.DEMO) return toast('체험판에서는 파일 내려받기가 막혀 있어요. 실제 사이트에서는 학생 명단이 채워진 봉사활동 입력 양식(엑셀)이 내려받아집니다.');
+  var o = S.vol;
+  if (!o) return;
+  loadLib('xlsx').then(function () {
+    var aoa = [['학번', '이름', '일자 또는 기간', '장소 또는 주관기관명', '활동 내용', '시간', '누계시간'], ['예시', '홍길동', '2026.03.13.', '(학교)백송고등학교', '(자율·자치활동) 봉사활동 소양교육', '1', '1']];
+    o.students.forEach(function (x) { aoa.push([x.sid, x.name, '', '', '', '', '']); });
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    for (var r = 3; r <= aoa.length; r++) ws['A' + r] = { t: 's', v: String(aoa[r - 1][0]), z: '@' };
+    ws['!cols'] = [{ wch: 9 }, { wch: 10 }, { wch: 24 }, { wch: 26 }, { wch: 42 }, { wch: 7 }, { wch: 9 }];
+    var guide = XLSX.utils.aoa_to_sheet([['봉사활동 입력 방법'], [],
+      ['· [봉사활동] 시트에 봉사활동을 한 줄에 하나씩 적으세요. 칸 이름(1번째 줄)은 바꾸지 마세요.'],
+      ['· 한 학생의 기록이 여러 줄이면 그 학생 줄 아래에 줄을 넣어 적으세요. 아래 줄의 학번·이름 칸은 비워 두어도 위 학생의 기록으로 읽어요.'],
+      ['· 일자는 2026.03.13. 처럼, 기간은 2026.03.13.~2026.03.15. 처럼 적어요.'],
+      ['· 시간은 숫자만 적어요(예: 1, 1.5). 누계시간은 비워 두면 사이트에서 앞 줄 누계에 더해 계산해요.'],
+      ['· 2번째 줄(예시)은 읽지 않아요. 기록이 없는 학생 줄은 그대로 두어도 돼요.'],
+      ['· 다 적은 뒤 사이트의 [봉사활동] 탭에 이 파일을 올리세요. 나이스에서 내려받은 봉사활동 엑셀도 그대로 올릴 수 있어요.']]);
+    guide['!cols'] = [{ wch: 110 }];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '봉사활동');
+    XLSX.utils.book_append_sheet(wb, guide, '입력 방법');
+    XLSX.writeFile(wb, o.grade + '학년' + o.cls + '반_봉사활동_입력양식.xlsx');
+  }).catch(fail);
+};
+
 /* ── 엑셀 내보내기 ── */
 ACT.exportClass = function () {
   if (window.DEMO) return toast('체험판에서는 파일 내려받기가 막혀 있어요. 실제 사이트에서는 엑셀 파일로 내려받아집니다.');
@@ -2852,6 +3350,14 @@ ACT.exportClass = function () {
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a1), '학생별 활동');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a2), '기재안');
+    if (d.volunteer) {
+      var a3 = [['학번', '번호', '이름', '일자 또는 기간', '장소 또는 주관기관명', '활동 내용', '시간', '누계시간']];
+      var vb = {}, vo = [];
+      d.volunteer.forEach(function (x) { if (!vb[x.sid]) { vb[x.sid] = []; vo.push(x.sid); } vb[x.sid].push(x); });
+      vo.sort();
+      vo.forEach(function (sid) { AK.volCum(AK.volSort(vb[sid])).forEach(function (x) { a3.push([x.sid, x.num, x.name, x.date, x.place, x.content, x.hours, x.shown]); }); });
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a3), '봉사활동');
+    }
     XLSX.writeFile(wb, d.grade + '학년' + d.cls + '반_활동및기재안.xlsx');
   }).catch(fail);
 };
@@ -3467,6 +3973,7 @@ function viewBulk() {
     + '<label class="drop" id="smartDrop" style="padding:18px"><input type="file" multiple accept=".xlsx,.xls,.xlsm,.csv" data-change="smartPick" style="display:none"><b>📂 엑셀 파일을 여기에 끌어다 놓거나 눌러서 선택</b><br><span class="muted small">여러 파일을 한꺼번에 올려도 돼요 · 모든 탭을 읽습니다</span></label></div>';
   if (!sm) return html;
   if (sm.busy) return html + '<div class="card empty" style="margin-top:14px">파일을 읽는 중…</div>';
+  html += volRedirectNote(sm.vol, 'smart');
   if (sm.errors.length) html += '<div class="note warn" style="margin-top:14px">' + sm.errors.map(esc).join('<br>') + '</div>';
   if (!sm.sheets.length) return html;
   var targets = smartTargets();
@@ -3573,6 +4080,7 @@ function smartFiles(files) {
         sm.files[f.name] = f;
         tables.forEach(function (t) {
           if (!t.length) return;
+          if (!t.hidden && volStrong(t)) { sm.vol = (sm.vol || []).filter(function (d) { return d.name !== f.name; }).concat([{ name: f.name, file: f }]); return; }
           var sh = SM.classifySheet(t, t.sheetName, f.name, keys);
           sh.rows = t; sh.fileName = f.name; sh.sheetName = t.sheetName; sh.hidden = t.hidden; sh.kindAuto = sh.kind;
           sh.label = f.name + (tables.length > 1 ? ' › ' + t.sheetName : '');
@@ -3994,6 +4502,10 @@ var candSeq = 0;
 function addDocs(docs) {
   var U = S.upload;
   docs.forEach(function (doc) {
+    // 봉사활동 실적 표는 활동 기록으로 읽지 않고 [봉사활동] 탭으로 안내
+    var vt = [];
+    doc.units.forEach(function (u) { if (!u.hidden) u.blocks.forEach(function (b) { if (b.kind === 'table' && volStrong(b.rows)) vt.push({ rows: b.rows, name: u.label || 'Sheet1', file: doc.fileName }); }); });
+    if (vt.length) { U.volDocs = (U.volDocs || []).filter(function (d) { return d.name !== doc.fileName; }).concat([{ name: doc.fileName, file: (U.fileObj || {})[doc.fileName] || null, tables: vt }]); return; }
     var cs = AK.analyze(doc, U.ix, areas(), Object.assign({}, U.roster.scope, { school: (S.settings || S.boot || {}).schoolName || '' }));
     if (!cs.length) { U.errors.push(doc.fileName + ': 명렬표의 학생을 찾지 못했습니다. (학번이나 이름이 들어 있는지 확인하세요)'); return; }
     if (doc.units.length > 1) {
@@ -4220,7 +4732,7 @@ function handleFiles(list) {
   U.busy = true; render();
   var docs = [], p = Promise.resolve();
   files.forEach(function (f) {
-    p = p.then(function () { return parseActivityFile(f).then(function (d) { docs.push(d); U.files.push(f.name); }, function (e) { U.errors.push(f.name + ': ' + e.message); }); });
+    p = p.then(function () { return parseActivityFile(f).then(function (d) { docs.push(d); U.files.push(f.name); U.fileObj = U.fileObj || {}; U.fileObj[f.name] = f; }, function (e) { U.errors.push(f.name + ': ' + e.message); }); });
   });
   p.then(function () { U.busy = false; addDocs(docs); });
 }
@@ -4236,6 +4748,7 @@ function viewUpload() {
     + '<details><summary class="small" style="cursor:pointer">📋 문서에서 표를 복사해 붙여넣기 (한글·엑셀·웹 등)</summary><div style="margin-top:8px"><div class="paste" contenteditable="true" id="pastebox" data-ph="여기에 Ctrl+V 로 붙여넣으세요"></div><div class="row" style="margin-top:6px"><input class="inp" style="max-width:320px" placeholder="프로그램 이름 (선택)" id="pastename"><button class="btn sm" data-act="analyzePaste">붙여넣은 내용 대조하기</button></div></div></details>'
     + '<div class="hint">한글 파일이 읽히지 않으면 한글에서 [다른 이름으로 저장 → HWPX 또는 PDF]로 저장해 올리거나, 표를 복사해 붙여넣어 주세요. 문서 내용은 이 브라우저에서만 읽고, 확인 후 [저장]을 눌러야 서버에 기록됩니다.</div></div>';
   if (U.busy) html += '<div class="card empty" style="margin-top:14px">문서를 읽고 명렬표와 대조하는 중…</div>';
+  html += volRedirectNote(U.volDocs, 'upload');
   if (U.errors.length) html += '<div class="note warn" style="margin-top:14px">' + U.errors.map(esc).join('<br>') + '<div class="row" style="margin-top:6px"><button class="btn sm right" data-act="clearUpErr">닫기</button></div></div>';
   if (U.cands.length) {
     var tot = 0, okN = 0;
@@ -4513,6 +5026,13 @@ document.addEventListener('dragover', function (e) { e.preventDefault(); });
 document.addEventListener('drop', function (e) { if (!e.target.closest || !e.target.closest('.drop')) e.preventDefault(); });
 
 function afterRender() {
+  var vd = document.getElementById('volDrop');
+  if (vd && !vd._bound) {
+    vd._bound = true;
+    ['dragenter', 'dragover'].forEach(function (ev) { vd.addEventListener(ev, function (e) { e.preventDefault(); vd.classList.add('over'); }); });
+    ['dragleave', 'drop'].forEach(function (ev) { vd.addEventListener(ev, function (e) { e.preventDefault(); vd.classList.remove('over'); }); });
+    vd.addEventListener('drop', function (e) { var fs = e.dataTransfer && e.dataTransfer.files; if (fs && fs.length) volFiles(fs); });
+  }
   var cd = document.getElementById('careerDrop');
   if (cd && !cd._bound) {
     cd._bound = true;
