@@ -123,6 +123,18 @@ textarea.inp{resize:vertical;min-height:84px;line-height:1.6}
 .chip.hot:not(.on){border-color:#f1a7a1;background:var(--badSoft);color:var(--bad);font-weight:700}
 .badge.rw{background:#efe8ff;color:#5b3fb5}
 .rw-tools{margin:-2px 0 8px;padding:6px 10px 8px;border-left:3px solid #d9ccff;background:#faf8ff;border-radius:0 8px 8px 0}
+.thread .replies{margin:-2px 0 10px 18px;padding-left:10px;border-left:2px solid var(--line)}
+.reply-act{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
+.rw-form{border:1px solid #d9ccff;background:#fcfbff;border-radius:12px;padding:10px 12px;margin:4px 0 10px}
+.rw-part{margin-bottom:10px}
+.rw-h{font-weight:700;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rw-part.doc textarea{min-height:190px;background:#fffdf3;border-color:#ead9a4;line-height:1.7}
+.rw-part.msg textarea{min-height:64px;background:#f3f8ff;border-color:#c9dcf5}
+.rw-show{border-radius:8px;padding:6px 9px;margin:4px 0}
+.rw-show .rw-h{font-size:12px;margin-bottom:2px}
+.rw-show.doc{background:#fffdf3;border:1px solid #f0e2b8}
+.rw-show.msg{background:#f3f8ff;border:1px solid #d3e3f7}
+.mix-hint{margin-top:6px;padding:6px 9px;border-radius:8px;background:var(--warnSoft);color:#8a5300;font-size:12.5px;line-height:1.5}
 .diff{white-space:pre-wrap;line-height:1.8;background:#fff;border:1px dashed #cfd6e0;border-radius:10px;padding:10px 12px;font-size:14px}
 .diff del{background:#fde2e1;color:#9b1c1c;text-decoration:line-through}
 .diff ins{background:#dcf5e3;color:#14532d;text-decoration:none}
@@ -247,6 +259,12 @@ var AK = (function () {
       b += c <= 0x7f ? 1 : c > 0xffff ? 4 : 3;
     });
     return b;
+  }
+  // 생기부 문장(…함·…임·…음)이 아니라 선생님께 하는 말처럼 보이는 문장(학생이 고쳐 올릴 때 두 칸이 섞이지 않게 알려 줌)
+  var MSG_END = /(주세요|줘요|해요|어요|아요|에요|예요|세요|니다|까요|게요|래요|네요|죠|ㅠ+|ㅜ+|ㅎ+|ㅋ+)\s*[.!?~]*$/;
+  function msgLike(text) {
+    return (str(text).replace(/\r\n?/g, '\n').match(/[^.!?\n]+[.!?~]*/g) || []).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x && (MSG_END.test(x) || /^(선생님|쌤)/.test(x)); });
   }
   // 영역 제한(limit자 = limit×3 Byte)과 견주기: 넘은 양·남은 양
   function lenCheck(s, limit) {
@@ -1638,7 +1656,7 @@ var AK = (function () {
   return {
     progKey: progKey, parseGrades: parseGrades, gradesLabel: gradesLabel, gradeOk: gradeOk, areaFromText: areaFromText,
     matchPrograms: matchPrograms, routeRecords: routeRecords, parseProgramTable: parseProgramTable,
-    normCell: normCell, normName: normName, n: n, charCount: charCount, neisBytes: neisBytes, lenCheck: lenCheck, diff: diff,
+    normCell: normCell, normName: normName, n: n, charCount: charCount, neisBytes: neisBytes, lenCheck: lenCheck, msgLike: msgLike, diff: diff,
     normBirth: normBirth, normPhone: normPhone,
     htmlToBlocks: htmlToBlocks, textToBlocks: textToBlocks, hwpxSectionToBlocks: hwpxSectionToBlocks, hwpToBlocks: hwpToBlocks, pdfItemsToRows: pdfItemsToRows,
     buildIndex: buildIndex, headerRole: headerRole, detectHeader: detectHeader, suggestArea: suggestArea,
@@ -1855,12 +1873,24 @@ function numberComments(cs, vs, pubOnly) {
 }
 function kindBadge(c) {
   if (c.type !== 'student') return '';
-  return c.kind === 'add' ? '<span class="badge pri" style="margin-bottom:4px">➕ 넣고 싶은 내용</span><br>' : c.kind === 'rewrite' ? '<span class="badge rw" style="margin-bottom:4px">✂️ 학생이 줄여 본 글</span><br>' : '<span class="badge warn" style="margin-bottom:4px">✎ 수정 요청</span><br>';
+  return c.kind === 'add' ? '<span class="badge pri" style="margin-bottom:4px">➕ 넣고 싶은 내용</span><br>' : c.kind === 'rewrite' ? '<span class="badge rw" style="margin-bottom:4px">✂️ 고쳐 올린 글</span><br>' : '<span class="badge warn" style="margin-bottom:4px">✎ 수정 요청</span><br>';
+}
+function commentBody(c) {
+  if (c.kind !== 'rewrite') return nl2br(c.text);
+  return '<div class="rw-show doc"><div class="rw-h">📄 생기부에 들어갈 글</div><div>' + nl2br(c.text) + '</div></div>'
+    + (c.note ? '<div class="rw-show msg"><div class="rw-h">💬 ' + (S.view === 'student' ? '내가 남긴 말' : '학생이 남긴 말') + ' <span class="xs muted">(생기부·바이트에 안 들어감)</span></div><div>' + nl2br(c.note) + '</div></div>' : '');
+}
+// 답한 안내 아래로 묶기: [{ c, kids }] (답한 안내가 목록에 없으면 그냥 순서대로)
+function threadTree(cs) {
+  var byId = {}, roots = [];
+  cs.forEach(function (c) { byId[c.id] = { c: c, kids: [] }; });
+  cs.forEach(function (c) { var p = c.replyTo && byId[c.replyTo]; if (p && p.c !== c) p.kids.push(byId[c.id]); else roots.push(byId[c.id]); });
+  return roots;
 }
 function commentHtml(c) {
   var who = c.type === 'student' ? '학생' : c.type === 'teacher' ? '담임' : '';
   if (c.type === 'system') return '<div class="cmt system"><div class="bub">• ' + esc(c.text) + ' <span class="xs">(' + esc(fmtDT(c.createdAt)) + ')</span></div></div>';
-  return '<div class="cmt ' + esc(c.type) + (c.resolved && c.type === 'student' ? ' resolved' : '') + '"><div><div class="bub">' + kindBadge(c) + nl2br(c.text) + '</div><div class="meta">' + (c.no ? '<b>' + c.no + '번째 요청</b> · ' : '') + esc(who) + ' ' + esc(c.author) + ' · ' + (c.pubNo != null ? (c.pubNo ? esc(c.pubNo) + '번째 공개본' + (c.type === 'student' ? '에 보냄' : '') : '공개 전') : 'v' + esc(c.v)) + ' · ' + esc(fmtDT(c.createdAt))
+  return '<div class="cmt ' + esc(c.type) + (c.resolved && c.type === 'student' ? ' resolved' : '') + '"><div><div class="bub">' + kindBadge(c) + commentBody(c) + '</div><div class="meta">' + (c.no ? '<b>' + c.no + '번째 요청</b> · ' : '') + esc(who) + ' ' + esc(c.author) + ' · ' + (c.pubNo != null ? (c.pubNo ? esc(c.pubNo) + '번째 공개본' + (c.type === 'student' ? '에 보냄' : '') : '공개 전') : 'v' + esc(c.v)) + ' · ' + esc(fmtDT(c.createdAt))
     + (c.type === 'student' ? (c.resolved ? ' · <b style="color:var(--ok)">반영됨</b>' : ' · <b style="color:var(--warn)">검토 대기</b>') : '') + '</div></div></div>';
 }
 
@@ -1939,7 +1969,7 @@ document.addEventListener('input', function (e) {
   if (el.dataset && el.dataset.meter) {
     var box = document.getElementById(el.dataset.meter);
     var mb = el.dataset.meterbase ? (S.meterBase || {})[el.dataset.meter] : null;
-    if (box) box.innerHTML = mb != null ? addMeter(mb, el.value, +el.dataset.limit || 0) : meter(el.value, +el.dataset.limit || 0);
+    if (box) box.innerHTML = mb != null ? addMeter(mb, el.value, +el.dataset.limit || 0) : meter(el.value, +el.dataset.limit || 0) + (el.dataset.rwcheck ? rwMixHint(el.value) : '');
   }
   if (el.dataset && el.dataset.oninput && ACT[el.dataset.oninput]) ACT[el.dataset.oninput](el, e);
 });
@@ -2394,37 +2424,37 @@ function studentDrafts(d) {
       + (isBh(a.key) && (d.activities || []).some(function (y) { return isBh(y.area); }) ? '<div class="xs muted" style="margin-bottom:4px">담임선생님이 쓴 내용</div>' : '')
       + '<div class="draft-text ' + (isFinal ? 'final' : '') + '">' + nl2br(cur.content) + '</div>' + meter(cur.content, a.limit);
     var lk0 = AK.lenCheck(cur.content, a.limit);
-    if (!isFinal && lenOver(lk0)) html += '<div class="note warn len-note" style="margin-top:8px">✂️ 지금 글이 분량 제한(' + lenLimitText(lk0) + ')보다 <b>' + lenOverText(lk0) + '</b> 길어요. 아래 <b>[✂️ 직접 줄여 보기]</b>를 누르면 글을 줄이면서 바이트를 바로 확인할 수 있어요.</div>';
+    if (!isFinal && lenOver(lk0)) html += '<div class="note warn len-note" style="margin-top:8px">✂️ 지금 글이 분량 제한(' + lenLimitText(lk0) + ')보다 <b>' + lenOverText(lk0) + '</b> 길어요. <b>[✂️ 고쳐서 올리기]</b>를 누르면 글을 줄이면서 바이트를 바로 확인할 수 있어요.'
+      + '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="rwOpen" data-area="' + esc(a.key) + '" data-at="auto">✂️ 고쳐서 올리기</button></div></div>';
     // 이번 공개본에 남긴 요청·답변(바로 보이게)
-    var curCs = x.comments.filter(function (c) { return c.v >= cur.v; });
-    if (curCs.length) html += '<div class="thread">' + curCs.map(commentHtml).join('') + '</div>';
+    var curCs = x.comments.filter(function (c) { return c.v >= cur.v; }), rwAt = fv('rwAt_' + a.key);
+    // 담임 안내마다 그 아래에서 바로 고쳐 올리기(답한 글은 안내 밑에 묶어 보여 줌)
+    if (curCs.length) html += '<div class="thread">' + threadTree(curCs).map(function (n) {
+      var tail = '';
+      if (n.c.type === 'teacher' && !isFinal) tail = rwAt === n.c.id ? rwFormHtml(a, cur, n.c.id)
+        : '<div class="reply-act"><button class="btn sm" data-act="rwOpen" data-area="' + esc(a.key) + '" data-at="' + esc(n.c.id) + '">↳ ✂️ 고쳐서 올리기</button><span class="xs muted">이 안내에 맞게 생기부 글을 고쳐 올려요</span></div>';
+      var kids = n.kids.map(function (k) { return commentHtml(k.c); }).join('');
+      return commentHtml(n.c) + (kids || tail ? '<div class="replies">' + kids + tail + '</div>' : '');
+    }).join('') + '</div>';
     if (isBh(a.key)) html += bhPicksHtml(d, a);
     if (!isFinal) {
-      var k = 'cmt_' + a.key, kk = 'ck_' + a.key, kv = fv(kk, 'fix'), kind = kv === 'add' || kv === 'rewrite' ? kv : 'fix';
+      var k = 'cmt_' + a.key, kk = 'ck_' + a.key, kind = fv(kk, 'fix') === 'add' ? 'add' : 'fix', atBottom = rwAt === 'bottom';
+      var okBtn = isOk ? '<span class="badge ok right">✓ 확인 완료 ' + esc(fmtDT(x.okAt)) + '</span>' : '<button class="btn ok right" data-act="stuConfirm" data-area="' + esc(a.key) + '" data-v="' + (cur ? cur.v : 0) + '">✓ 확인 완료</button>';
       html += '<div style="margin-top:12px"><div class="row" style="margin-bottom:6px"><b class="small">선생님께 보내기</b>'
-        + '<button class="chip ' + (kind === 'fix' ? 'on' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="fix">✎ 고쳐 주세요</button>'
-        + '<button class="chip ' + (kind === 'add' ? 'on' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="add">➕ 이 내용도 넣어 주세요</button>'
-        + '<button class="chip ' + (kind === 'rewrite' ? 'on' : '') + (lenOver(lk0) ? ' hot' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="rewrite">✂️ 직접 줄여 보기</button></div>';
-      if (kind === 'rewrite') {
-        // 담임선생님 글을 그대로 넣어 두고 고치게 함. 새 공개본이 올라오면 그 글로 다시 시작
-        var rk = 'rw_' + a.key, rvk = 'rwv_' + a.key;
-        if (S.form[rvk] !== cur.v || S.form[rk] == null) { S.form[rk] = cur.content; S.form[rvk] = cur.v; }
-        var rt = S.form[rk];
-        html += '<div class="xs muted" style="margin-bottom:4px">담임선생님이 올린 글이 들어 있어요. <b>뺄 부분을 지우거나 짧게 줄여</b> 보세요. 줄일 때마다 아래 바이트가 바로 바뀌어요. 보내면 선생님이 바뀐 곳을 확인하고 반영해요.</div>'
-          + '<textarea class="inp" style="min-height:200px" data-bind="' + rk + '" data-meter="rm_' + esc(a.key) + '" data-limit="' + (a.limit || 0) + '">' + esc(rt) + '</textarea>'
-          + '<div id="rm_' + esc(a.key) + '">' + meter(rt, a.limit) + '</div>';
-      } else {
+        + '<button class="chip ' + (!atBottom && kind === 'fix' ? 'on' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="fix">✎ 고쳐 주세요</button>'
+        + '<button class="chip ' + (!atBottom && kind === 'add' ? 'on' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="add">➕ 이 내용도 넣어 주세요</button>'
+        + '<button class="chip ' + (atBottom ? 'on' : '') + (lenOver(lk0) && !atBottom ? ' hot' : '') + '" data-act="cmtKind" data-area="' + esc(a.key) + '" data-v="rewrite">✂️ 고쳐서 올리기</button></div>';
+      if (atBottom) html += rwFormHtml(a, cur, 'bottom') + '<div class="row">' + okBtn + '</div>';
+      else {
         var addM = kind === 'add' && a.limit;
         if (addM) { S.meterBase = S.meterBase || {}; S.meterBase['am_' + a.key] = cur.content; }
         html += '<textarea class="inp" data-bind="' + k + '"' + (addM ? ' data-meter="am_' + esc(a.key) + '" data-meterbase="1" data-limit="' + a.limit + '"' : '') + ' placeholder="' + (kind === 'add'
           ? '예: 2학기에 한 \'학급 환경 정리 도우미\' 활동도 넣어 주세요. 매주 금요일 분리수거를 맡았어요.'
           : '예: 3번째 문장의 동아리 이름이 \'과학탐구반\'이 아니라 \'CSI\'예요.') + '">' + esc(fv(k)) + '</textarea>'
-          + (addM ? '<div id="am_' + esc(a.key) + '">' + addMeter(cur.content, fv(k), a.limit) + '</div>' : '');
+          + (addM ? '<div id="am_' + esc(a.key) + '">' + addMeter(cur.content, fv(k), a.limit) + '</div>' : '')
+          + '<div class="row" style="margin-top:8px"><button class="btn" data-act="stuComment" data-area="' + esc(a.key) + '">보내기</button>' + okBtn + '</div>';
       }
-      html += '<div class="row" style="margin-top:8px"><button class="btn" data-act="stuComment" data-area="' + esc(a.key) + '">' + (kind === 'rewrite' ? '줄인 글 보내기' : '보내기') + '</button>'
-        + (kind === 'rewrite' ? '<button class="btn sm ghost" data-act="rwReset" data-area="' + esc(a.key) + '">처음 글로 되돌리기</button>' : '')
-        + (isOk ? '<span class="badge ok right">✓ 확인 완료 ' + esc(fmtDT(x.okAt)) + '</span>' : '<button class="btn ok right" data-act="stuConfirm" data-area="' + esc(a.key) + '" data-v="' + (cur ? cur.v : 0) + '">✓ 확인 완료</button>') + '</div>'
-        + '<div class="hint">' + (isOk ? '확인 완료를 눌렀어요. 그래도 고칠 부분이 생기면 다시 보내면 돼요.' : '다 읽었고 고칠 부분이 없으면 [✓ 확인 완료]를 누르세요. 담임선생님 화면에 최종 점검 완료로 표시돼요.') + '</div></div>';
+      html += '<div class="hint">' + (isOk ? '확인 완료를 눌렀어요. 그래도 고칠 부분이 생기면 다시 보내면 돼요.' : '다 읽었고 고칠 부분이 없으면 [✓ 확인 완료]를 누르세요. 담임선생님 화면에 최종 점검 완료로 표시돼요.') + '</div></div>';
     }
     var nReq = x.comments.filter(function (c) { return c.type === 'student'; }).length;
     if (vs.length > 1 || x.comments.length > curCs.length) {
@@ -2439,28 +2469,74 @@ function studentDrafts(d) {
 
 ACT.rerender = function () { render(); };
 ACT.toggleDiff = function (el) { var k = el.dataset.area; S.openDiff[k] = !S.openDiff[k]; render(); };
-ACT.cmtKind = function (el) { S.form['ck_' + el.dataset.area] = el.dataset.v; render(); };
+function rwFormHtml(a, cur, at) {
+  var rk = 'rw_' + a.key, rvk = 'rwv_' + a.key, nk = 'rwn_' + a.key, ak = esc(a.key);
+  // 담임선생님 글을 그대로 넣어 두고 고치게 함. 새 공개본이 올라오면 그 글로 다시 시작
+  if (S.form[rvk] !== cur.v || S.form[rk] == null) { S.form[rk] = cur.content; S.form[rvk] = cur.v; }
+  var rt = S.form[rk];
+  return '<div class="rw-form">'
+    + '<div class="rw-part doc"><div class="rw-h">📄 생기부에 들어갈 글 <span class="badge pri">바이트 계산함</span></div>'
+    + '<div class="xs muted" style="margin:2px 0 6px">선생님이 올린 글이 들어 있어요. <b>생기부에 들어갈 문장만</b> 남기고 줄이거나 고쳐 주세요. 선생님께 하는 말은 이 칸에 쓰지 말고 아래 칸에 적어요.</div>'
+    + '<textarea class="inp" data-bind="' + rk + '" data-meter="rm_' + ak + '" data-limit="' + (a.limit || 0) + '" data-rwcheck="1">' + esc(rt) + '</textarea>'
+    + '<div id="rm_' + ak + '">' + meter(rt, a.limit) + rwMixHint(rt) + '</div></div>'
+    + '<div class="rw-part msg"><div class="rw-h">💬 선생님께 하고 싶은 말 <span class="badge">바이트 계산 안 함</span></div>'
+    + '<textarea class="inp" data-bind="' + nk + '" placeholder="예: 3번째 문장은 꼭 넣고 싶어서 다른 문장을 줄였어요. 이렇게 써 주세요.">' + esc(fv(nk)) + '</textarea></div>'
+    + '<div class="row"><button class="btn primary" data-act="rwSend" data-area="' + ak + '" data-at="' + esc(at) + '">✂️ 고친 글 올리기</button>'
+    + '<button class="btn sm ghost" data-act="rwReset" data-area="' + ak + '">처음 글로 되돌리기</button><button class="btn sm ghost" data-act="rwClose" data-area="' + ak + '">닫기</button></div></div>';
+}
+function rwMixHint(t) {
+  var m = AK.msgLike(t);
+  if (!m.length) return '';
+  var one = m[0].length > 32 ? m[0].slice(0, 32) + '…' : m[0];
+  return '<div class="mix-hint">💬 <b>"' + esc(one) + '"</b>' + (m.length > 1 ? ' 외 ' + (m.length - 1) + '문장' : '') + ' 같은 문장은 선생님께 하는 말 같아요. 이 칸의 글은 그대로 생기부 글로 올라가니, 이런 말은 아래 <b>[💬 선생님께 하고 싶은 말]</b> 칸으로 옮겨 주세요.</div>';
+}
+ACT.cmtKind = function (el) {
+  var ar = el.dataset.area;
+  if (el.dataset.v === 'rewrite') S.form['rwAt_' + ar] = 'bottom';
+  else { S.form['ck_' + ar] = el.dataset.v; if (S.form['rwAt_' + ar] === 'bottom') S.form['rwAt_' + ar] = ''; }
+  render();
+};
+ACT.rwOpen = function (el) {
+  var ar = el.dataset.area, at = el.dataset.at;
+  if (at === 'auto') {   // 넘음 안내에서: 이번 공개본의 마지막 담임 안내 아래, 없으면 아래쪽 보내기 칸
+    var x = S.home.drafts[ar], cur = x.versions[x.versions.length - 1];
+    var t = (x.comments || []).filter(function (c) { return c.type === 'teacher' && c.v >= cur.v; }).pop();
+    at = t ? t.id : 'bottom';
+  }
+  S.form['rwAt_' + ar] = at;
+  render();
+  var ta = document.querySelector('textarea[data-bind="rw_' + ar + '"]');
+  if (ta && ta.scrollIntoView) ta.scrollIntoView({ block: 'center' });
+};
+ACT.rwClose = function (el) { S.form['rwAt_' + el.dataset.area] = ''; render(); };
+ACT.rwSend = function (el) {
+  var area = el.dataset.area, at = el.dataset.at, x = S.home.drafts[area], cur = x && x.versions[x.versions.length - 1], a = areaOf(area);
+  if (!cur) return;
+  var text = draftNorm(fv('rw_' + area)), note = String(fv('rwn_' + area)).trim(), replyTo = at && at !== 'bottom' ? at : '';
+  if (!text) return toast('[생기부에 들어갈 글] 칸이 비어 있어요. 되돌리려면 [처음 글로 되돌리기]를 누르세요.', 'err');
+  var changed = text !== draftNorm(cur.content);
+  if (!changed && !note) return toast('바뀐 곳이 없어요. 글을 고치거나 선생님께 하고 싶은 말을 적어 주세요.', 'err');
+  var done = function (msg) { toast(msg, 'ok'); S.form['rwAt_' + area] = ''; S.form['rwn_' + area] = ''; S.form['ck_' + area] = 'fix'; ACT.reloadHome(); };
+  if (!changed) {   // 글은 그대로 두고 말만: 안내에 답하는 말로 보냄
+    return call('studentComment', { area: area, kind: 'fix', text: note, replyTo: replyTo }).then(function () { done('선생님께 말을 보냈어요. 생기부 글은 그대로예요.'); }).catch(fail);
+  }
+  var k = AK.lenCheck(text, a.limit), mix = AK.msgLike(text), steps = [];
+  if (mix.length) steps.push(function () { return confirmBox('[📄 생기부에 들어갈 글] 칸에 선생님께 하는 말처럼 보이는 문장이 있어요.\n"' + mix[0].slice(0, 40) + '"\n\n이 칸의 글은 그대로 생기부 글로 올라가요. 이런 말은 [💬 선생님께 하고 싶은 말] 칸으로 옮기는 게 좋아요. 그래도 그대로 올릴까요?', '그대로 올리기'); });
+  if (lenOver(k)) steps.push(function () { return confirmBox('아직 분량 제한(' + lenLimitText(k) + ')보다 ' + lenOverText(k) + ' 길어요.\n지금 ' + k.c + '자 · ' + k.b + '바이트예요. 그래도 올릴까요?', '그래도 올리기'); });
+  var send = function () {
+    call('studentComment', { area: area, kind: 'rewrite', text: text, note: note, replyTo: replyTo, v: cur.v }).then(function () { done('고친 글을 담임선생님께 올렸어요.'); }).catch(fail);
+  };
+  var run = function (i) { if (i >= steps.length) return send(); steps[i]().then(function (y) { if (y) run(i + 1); }); };
+  run(0);
+};
+
 ACT.rwReset = function (el) {
   var x = S.home.drafts[el.dataset.area], cur = x && x.versions[x.versions.length - 1];
   if (!cur) return;
   confirmBox('고친 내용을 지우고 담임선생님이 올린 글로 되돌릴까요?', '되돌리기').then(function (y) { if (y) { S.form['rw_' + el.dataset.area] = cur.content; render(); } });
 };
 function draftNorm(t) { return String(t || '').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim(); }
-function stuRewrite(area) {
-  var x = S.home.drafts[area], cur = x && x.versions[x.versions.length - 1], a = areaOf(area);
-  if (!cur) return;
-  var text = draftNorm(fv('rw_' + area));
-  if (!text) return toast('보낼 글이 비어 있어요.', 'err');
-  if (text === draftNorm(cur.content)) return toast('바뀐 곳이 없어요. 글을 줄인 뒤 보내 주세요.', 'err');
-  var k = AK.lenCheck(text, a.limit);
-  var send = function () {
-    call('studentComment', { area: area, text: text, kind: 'rewrite', v: cur.v }).then(function () { S.form['ck_' + area] = 'fix'; toast('줄인 글을 담임선생님께 보냈어요.', 'ok'); ACT.reloadHome(); }).catch(fail);
-  };
-  if (lenOver(k)) return confirmBox('아직 분량 제한(' + lenLimitText(k) + ')보다 ' + lenOverText(k) + ' 길어요.\n지금 ' + k.c + '자 · ' + k.b + '바이트예요. 그래도 보낼까요?', '그래도 보내기').then(function (y) { if (y) send(); });
-  send();
-}
 ACT.stuComment = function (el) {
-  if (fv('ck_' + el.dataset.area, 'fix') === 'rewrite') return stuRewrite(el.dataset.area);
   var area = el.dataset.area, k = 'cmt_' + area, text = fv(k).trim(), kind = fv('ck_' + area, 'fix') === 'add' ? 'add' : 'fix';
   if (!text) return toast(kind === 'add' ? '넣고 싶은 내용을 적어 주세요.' : '고칠 내용을 적어 주세요.', 'err');
   call('studentComment', { area: area, text: text, kind: kind }).then(function () { S.form[k] = ''; toast('담임선생님께 보냈어요.', 'ok'); ACT.reloadHome(); }).catch(fail);
@@ -2845,8 +2921,11 @@ function draftEditor(st, a, x) {
     }).join('') + '</div>';
   }
   if (vo) return html + '</div>';
-  html += '<div class="thread"><div class="row"><b class="small">학생과 주고받은 의견</b></div>' + ((x.comments || []).length ? x.comments.map(function (c) {
+  var oneCmt = function (c) {
     return commentHtml(c) + (c.type === 'student' && c.kind === 'rewrite' ? rewriteTools(c, x, a) : '') + (c.type === 'student' ? '<div class="row" style="margin:-4px 0 6px"><button class="btn sm ghost" data-act="resolveCmt" data-id="' + esc(c.id) + '" data-r="' + (c.resolved ? '0' : '1') + '">' + (c.resolved ? '↺ 반영 취소' : '✓ 반영 완료') + '</button></div>' : '');
+  };
+  html += '<div class="thread"><div class="row"><b class="small">학생과 주고받은 의견</b></div>' + ((x.comments || []).length ? threadTree(x.comments).map(function (n) {
+    return oneCmt(n.c) + (n.kids.length ? '<div class="replies">' + n.kids.map(function (k) { return oneCmt(k.c); }).join('') + '</div>' : '');
   }).join('') : '<div class="muted small" style="margin:6px 0">아직 의견이 없습니다.</div>')
     + '<div class="row" style="margin-top:6px"><input class="inp grow" style="flex:1" placeholder="학생에게 답변/안내 남기기" data-bind="tc_' + esc(key) + '" value="' + esc(fv('tc_' + key)) + '"><button class="btn sm" data-act="teacherCmt" data-area="' + esc(a.key) + '">보내기</button></div>'
     + (function () {
@@ -2857,7 +2936,7 @@ function draftEditor(st, a, x) {
   return html + '</div>';
 }
 
-// 학생이 줄여 본 글: 분량, 학생이 본 공개본과 바뀐 곳, 편집 칸에 넣기(저장은 선생님이 확인 후)
+// 학생이 고쳐 올린 글: 분량, 학생이 본 공개본과 바뀐 곳, 편집 칸에 넣기(생기부에 들어갈 글만. 저장은 선생님이 확인 후)
 function rewriteTools(c, x, a) {
   var base = (x.versions || []).filter(function (v) { return +v.v === +c.v; })[0];
   var open = S.rwDiff && S.rwDiff[c.id];
@@ -2875,11 +2954,11 @@ ACT.rwApply = function (el) {
   var last = x.versions[x.versions.length - 1], now = fv(key, last ? last.content : '');
   var go = function () {
     S.form[key] = c.text;
-    if (!fv('memo_' + key)) S.form['memo_' + key] = '학생이 줄여 본 글 반영';
+    if (!fv('memo_' + key)) S.form['memo_' + key] = '학생이 고쳐 올린 글 반영';
     render();
-    toast('편집 칸에 넣었어요. 바뀐 곳을 살펴보고 다듬은 뒤 [저장 후 학생에게 검토 요청]을 누르세요.');
+    toast('생기부에 들어갈 글만 편집 칸에 넣었어요(학생이 남긴 말은 빼고). 살펴보고 다듬은 뒤 [저장 후 학생에게 검토 요청]을 누르세요.');
   };
-  if (now !== (last ? last.content : '') && now !== c.text) confirmBox('편집 칸에 저장하지 않은 글이 있어요. 학생이 줄여 본 글로 바꿀까요?', '바꾸기').then(function (y) { if (y) go(); });
+  if (now !== (last ? last.content : '') && now !== c.text) confirmBox('편집 칸에 저장하지 않은 글이 있어요. 학생이 고쳐 올린 글로 바꿀까요?', '바꾸기').then(function (y) { if (y) go(); });
   else go();
 };
 ACT.tplShorten = function (el) {
@@ -2887,7 +2966,7 @@ ACT.tplShorten = function (el) {
   var lp = x.versions.filter(function (v) { return v.pub; }).pop();
   if (!lp) return;
   var k = AK.lenCheck(lp.content, a.limit);
-  S.form['tc_' + key] = a.label + ' 글이 분량 제한(' + lenLimitText(k) + ')보다 ' + lenOverText(k) + ' 길어요. [생기부 기재안 확인]에서 [✂️ 직접 줄여 보기]를 눌러 줄인 글을 보내 주세요. 줄일 때 바이트가 바로 보여요.';
+  S.form['tc_' + key] = a.label + ' 글이 분량 제한(' + lenLimitText(k) + ')보다 ' + lenOverText(k) + ' 길어요. 이 안내 아래 [✂️ 고쳐서 올리기]를 눌러 줄인 글을 올려 주세요. 고칠 때 바이트가 바로 보여요.';
   render();
   var inp = document.querySelector('[data-bind="tc_' + key + '"]');
   if (inp) inp.focus();
@@ -2913,7 +2992,7 @@ ACT.saveDraft = function (el) {
   var go = function () {
     call('saveDraft', { sid: st.sid, area: area, content: content, memo: fv('memo_' + key), publish: !!el.dataset.pub }).then(function (r) {
       delete S.form[key]; S.form['memo_' + key] = '';
-      if (r.resolved) setTimeout(function () { toast('학생이 줄여 본 글 ' + r.resolved + '건을 반영 완료로 표시했어요.', 'ok'); }, 1600);
+      if (r.resolved) setTimeout(function () { toast('학생이 고쳐 올린 글 ' + r.resolved + '건을 반영 완료로 표시했어요.', 'ok'); }, 1600);
       toast(r.unchanged && !r.published ? '바뀐 내용이 없습니다.' : (el.dataset.pub ? 'v' + r.v + ' 저장 · 학생에게 검토 요청했습니다.' : a.viewOnly ? 'v' + r.v + ' 저장했습니다.' + (x.show ? ' (학생에게 공개 중)' : '') : 'v' + r.v + ' 임시 저장했습니다.'), 'ok');
       reloadDetail();
     }).catch(fail);
